@@ -1,0 +1,12 @@
+{
+  "name": "monas one",
+  "short_name": "monas",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F0E12",
+  "theme_color": "#0F0E12",
+  "icons": [
+    {"src": "/ui/brand/app-icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "/ui/brand/app-icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
