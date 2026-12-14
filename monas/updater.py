@@ -25,7 +25,7 @@ import httpx
 
 REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98})/[A-Za-z0-9_.-]{1,100}$")
 WHEEL_RE = re.compile(r"^monas_one-(?P<ver>[0-9][0-9A-Za-z.+!_-]*?)-py3-none-any\.whl$")
-ALLOWED_HOSTS = {"github.com", "api.github.com", "objects.githubusercontent.com"}
+ALLOWED_HOSTS = {"github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 MAX_WHEEL_BYTES = 100 * 1024 * 1024
 PIP_TIMEOUT_S = 180
 RESTART_DELAY_S = 1.5

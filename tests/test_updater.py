@@ -155,3 +155,13 @@ def test_update_endpoints_exist_and_guard_code_changes(tmp_path):
     r = c.put("/api/update", json={"repo": "evil/x"}, headers={"X-Forwarded-For": "100.1.1.1"})
     assert r.status_code == 403
     assert c.post("/api/update/apply", json={"restart": False}, headers={"X-Forwarded-For": "100.1.1.1"}).status_code == 403
+
+
+def test_release_assets_host_is_allowed():
+    from monas.updater import _check_url, UpdateError
+    _check_url("https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=1")
+    import pytest
+    with pytest.raises(UpdateError):
+        _check_url("https://evil.example/x")
+    with pytest.raises(UpdateError):
+        _check_url("http://release-assets.githubusercontent.com/x")
