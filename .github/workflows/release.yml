@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 permissions:
   contents: write
 jobs:
@@ -12,12 +12,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install build pytest fastapi uvicorn httpx
-      - run: pip install -e . && python -m pytest -q
-      - run: python -m build --wheel --outdir out
-      - run: cd out && sha256sum *.whl > SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+      - id: ver
+        run: echo "v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> "$GITHUB_OUTPUT"
+      - id: exists
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.ver.outputs.v }}" >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.exists.outputs.yes == 'false'
+        run: pip install build pytest fastapi uvicorn httpx && pip install -e . && python -m pytest -q
+      - if: steps.exists.outputs.yes == 'false'
+        run: python -m build --wheel --outdir out && cd out && sha256sum *.whl > SHA256SUMS
+      - if: steps.exists.outputs.yes == 'false'
+        uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
           files: |
             out/*.whl
             out/SHA256SUMS
