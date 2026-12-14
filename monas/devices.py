@@ -97,22 +97,24 @@ def _ids_native(data) -> list[str]:
     return out
 
 
-def auth_for(url: str, token: str | None) -> dict:
+def auth_for(url: str, token: str | None, workspace: str | None = None) -> dict:
     """Headers that carry a key. Anthropic's own host wants x-api-key and a version header as well."""
     if not token:
         return {}
     h = {"Authorization": f"Bearer {token}"}
     if "api.anthropic.com" in (url or ""):
         h.update({"x-api-key": token, "anthropic-version": "2023-06-01"})
+        if workspace:
+            h["anthropic-workspace-id"] = workspace
     return h
 
 
-async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: str | None = None) -> dict:
+async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: str | None = None, workspace: str | None = None) -> dict:
     """Probe one address without touching any saved state.
 
     Returns {ok, state, models, latency_ms, error, tried:[{url, status, note}]}.
     """
-    headers = auth_for(url, token)
+    headers = auth_for(url, token, workspace)
     tried: list[dict] = []
     base = normalize_url(url, lenient=True)
     p = urlparse(base)
@@ -195,7 +197,7 @@ class DeviceRegistry:
 
     # ---- editing -----------------------------------------------------
     def add(self, name: str, url: str, kind: str, cloud: bool = False, token: str | None = None,
-            always_on: bool = False, only: list[str] | None = None) -> dict:
+            always_on: bool = False, only: list[str] | None = None, workspace: str | None = None) -> dict:
         name = (name or "").strip()
         if not name:
             raise ValueError("name is required")
@@ -209,6 +211,8 @@ class DeviceRegistry:
                   "cloud": bool(cloud), "always_on": bool(always_on)}
         if token:
             device["token"] = str(token).strip()
+        if workspace and str(workspace).strip():
+            device["workspace"] = str(workspace).strip()
         if only:
             device["only"] = [str(m).strip() for m in only if str(m).strip()]
         self._devices.append(device)
@@ -226,7 +230,7 @@ class DeviceRegistry:
         return out
 
     def update(self, device_id: str, token: str | None = None, clear_token: bool = False,
-               only: list[str] | None = None) -> dict | None:
+               only: list[str] | None = None, workspace: str | None = None) -> dict | None:
         d = self.get(device_id)
         if d is None or d["id"] != device_id:
             return None
@@ -234,6 +238,11 @@ class DeviceRegistry:
             d.pop("token", None)
         elif token is not None and str(token).strip():
             d["token"] = str(token).strip()
+        if workspace is not None:
+            if str(workspace).strip():
+                d["workspace"] = str(workspace).strip()
+            else:
+                d.pop("workspace", None)
         if only is not None:
             names = [str(m).strip() for m in only if str(m).strip()]
             if names:
@@ -264,7 +273,7 @@ class DeviceRegistry:
 
     def auth_headers(self, ref: str) -> dict:
         d = self.get(ref)
-        return auth_for(d["url"], d["token"]) if d and d.get("token") else {}
+        return auth_for(d["url"], d["token"], d.get("workspace")) if d and d.get("token") else {}
 
     def remove(self, device_id: str) -> bool:
         before = len(self._devices)
@@ -280,7 +289,8 @@ class DeviceRegistry:
     async def _probe(self, client: httpx.AsyncClient, device: dict) -> dict:
         out = {**self._public(device), "state": "offline", "models": list(self._known.get(device["id"], [])), "latency_ms": None,
                "last_seen": self._last_seen.get(device["id"]), "error": None}
-        res = await probe_endpoint(client, device["url"], device["kind"], (self.get(device["id"]) or {}).get("token"))
+        full = self.get(device["id"]) or {}
+        res = await probe_endpoint(client, device["url"], device["kind"], full.get("token"), full.get("workspace"))
         out["tried"] = res["tried"]
         allowed = set(device.get("only") or [])
         if allowed:
@@ -300,19 +310,19 @@ class DeviceRegistry:
             out["error"] = res["error"]
         return out
 
-    async def test(self, url: str, kind: str, token: str | None = None) -> dict:
+    async def test(self, url: str, kind: str, token: str | None = None, workspace: str | None = None) -> dict:
         """Probe an address without saving anything."""
         if kind not in KINDS:
             return {"ok": False, "state": "offline", "models": [], "latency_ms": None,
                     "error": f"kind must be one of {', '.join(KINDS)}", "tried": []}
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
-            return await probe_endpoint(client, url, kind, (token or "").strip() or None)
+            return await probe_endpoint(client, url, kind, (token or "").strip() or None, (workspace or "").strip() or None)
 
     async def test_saved(self, ref: str) -> dict | None:
         d = self.get(ref)
         if d is None:
             return None
-        return await self.test(d["url"], d["kind"], d.get("token"))
+        return await self.test(d["url"], d["kind"], d.get("token"), d.get("workspace"))
 
     async def list(self) -> list[dict]:
         if not self._devices:

@@ -226,3 +226,25 @@ def test_anthropic_host_gets_its_own_headers(tmp_path):
     plain = c.post("/api/devices/test", json={"url": "https://other.example/v1", "kind": "openai", "token": "k"}).json()
     assert not plain["ok"]
     assert "x-api-key" not in seen[-1]  # the key is only sent as a header Anthropic asked for
+
+
+def test_anthropic_workspace_header_is_sent_and_never_returned(tmp_path):
+    import httpx
+    from fastapi.testclient import TestClient
+    from monas.server import create_app
+    seen = []
+
+    def handler(req):
+        seen.append(dict(req.headers))
+        if req.headers.get("anthropic-workspace-id") != "wrkspc_1":
+            return httpx.Response(400, json={"error": {"message": "workspace id header must be included"}})
+        return httpx.Response(200, json={"data": [{"id": "claude-x"}]})
+
+    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), client=("127.0.0.1", 1))
+    body = {"url": "https://api.anthropic.com/v1", "kind": "openai", "token": "k"}
+    bad = c.post("/api/devices/test", json=body).json()
+    assert not bad["ok"] and "workspace id header must be included" in bad["error"]
+    good = c.post("/api/devices/test", json={**body, "workspace": "wrkspc_1"}).json()
+    assert good["ok"]
+    d = c.post("/api/devices", json={"name": "Anthropic", "cloud": True, "workspace": "wrkspc_1", **body}).json()
+    assert d["state"] == "online" and "token" not in d
