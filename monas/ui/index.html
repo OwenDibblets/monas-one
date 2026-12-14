@@ -469,6 +469,7 @@
           <select id="cprov"></select>
           <input class="field" id="curl" placeholder="Address, e.g. https://api.example.com/v1" style="display:none">
           <input class="field" id="ckey" placeholder="API key" type="password" autocomplete="off">
+          <input class="field" id="cws" placeholder="Workspace ID, if it asks (wrkspc_...)" style="display:none">
         </div>
         <div class="help" id="cnote" style="margin-top:var(--s2)"></div>
         <div class="row" style="margin-top:var(--s4)"><button class="btn" id="cload">Load models</button></div>
@@ -1022,7 +1023,7 @@ async function initCloud() {
   syncProv();
 }
 const prov = () => providers.find(p => p.id === $('#cprov').value) || {};
-function syncProv() { const p = prov(); $('#curl').style.display = p.id === 'custom' ? '' : 'none'; $('#cnote').textContent = p.note || ''; $('#cpick').replaceChildren(); }
+function syncProv() { const p = prov(); $('#cws').style.display = p.id === 'anthropic' ? '' : 'none'; $('#curl').style.display = p.id === 'custom' ? '' : 'none'; $('#cnote').textContent = p.note || ''; $('#cpick').replaceChildren(); }
 $('#cprov').addEventListener('change', syncProv);
 $('#cload').addEventListener('click', async () => {
   const p = prov(); const url = p.id === 'custom' ? $('#curl').value.trim() : p.url; const key = $('#ckey').value.trim();
@@ -1030,11 +1031,11 @@ $('#cload').addEventListener('click', async () => {
   const btn = $('#cload'); btn.disabled = true;
   $('#cpick').replaceChildren(el('div', { class: 'working' }, el('i'), 'Asking the service for its models'));
   try {
-    const r = await api('/api/devices/test', { body: { url, kind: p.kind || 'openai', token: key } });
+    const r = await api('/api/devices/test', { body: { url, kind: p.kind || 'openai', token: key, workspace: $('#cws').value.trim() || undefined } });
     if (!r.models?.length) { $('#cpick').replaceChildren(el('div', { class: 'err' }, r.error || 'It answered, but listed no models.')); }
     else modelPicker($('#cpick'), r.models, [], async (chosen) => {
-      await api('/api/devices', { body: { name: p.name === 'Other (OpenAI-style)' ? new URL(url).hostname : p.name, url, kind: p.kind || 'openai', cloud: true, token: key, only: chosen } });
-      $('#ckey').value = ''; $('#cpick').replaceChildren(); $('#addcloud').open = false; toast('Added'); loadComputers();
+      await api('/api/devices', { body: { name: p.name === 'Other (OpenAI-style)' ? new URL(url).hostname : p.name, url, kind: p.kind || 'openai', cloud: true, token: key, only: chosen, workspace: $('#cws').value.trim() || undefined } });
+      $('#ckey').value = ''; $('#cws').value = ''; $('#cpick').replaceChildren(); $('#addcloud').open = false; toast('Added'); loadComputers();
     }, 'Add these models');
   } catch (e) { $('#cpick').replaceChildren(el('div', { class: 'err' }, e.message)); }
   btn.disabled = false;

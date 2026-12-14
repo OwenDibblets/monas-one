@@ -298,7 +298,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             device = devices.add(payload.get("name"), payload.get("url"), payload.get("kind"),
                                  cloud=bool(payload.get("cloud")), token=payload.get("token") or None,
                                  always_on=bool(payload.get("always_on")),
-                                 only=payload.get("only") if isinstance(payload.get("only"), list) else None)
+                                 only=payload.get("only") if isinstance(payload.get("only"), list) else None,
+                                 workspace=payload.get("workspace") or None)
         except ValueError as exc:
             return _err(400, str(exc))
         router.forget()
@@ -312,14 +313,14 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             {"id": "openrouter", "name": "OpenRouter", "url": "https://openrouter.ai/api/v1", "kind": "openai", "note": "One key, many models."},
             {"id": "openai", "name": "OpenAI", "url": "https://api.openai.com/v1", "kind": "openai", "note": ""},
             {"id": "gemini", "name": "Google Gemini", "url": "https://generativelanguage.googleapis.com/v1beta/openai", "kind": "openai", "note": "Uses Google's OpenAI-compatible address."},
-            {"id": "anthropic", "name": "Anthropic", "url": "https://api.anthropic.com/v1", "kind": "openai", "note": "Uses Anthropic's OpenAI-compatible address. Press Test first."},
+            {"id": "anthropic", "name": "Anthropic", "url": "https://api.anthropic.com/v1", "kind": "openai", "note": "Uses Anthropic's OpenAI-compatible address. If it says a workspace ID header must be included, paste your Workspace ID (starts with wrkspc_)."},
             {"id": "custom", "name": "Other (OpenAI-style)", "url": "", "kind": "openai", "note": "Any service with an OpenAI-style address."},
         ]}
 
     @app.post("/api/devices/test")
     async def test_device(payload: dict):
         """Probe an address without saving it."""
-        return await devices.test(payload.get("url"), payload.get("kind"), payload.get("token") or None)
+        return await devices.test(payload.get("url"), payload.get("kind"), payload.get("token") or None, payload.get("workspace") or None)
 
     @app.get("/api/devices/scan")
     async def scan_devices():
@@ -344,9 +345,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     @app.patch("/api/devices/{device_id}")
     async def patch_device(device_id: str, payload: dict):
         out = devices.set_flags(device_id, payload.get("always_on"), payload.get("cloud"))
-        if out is not None and any(k in payload for k in ("token", "clear_token", "only")):
+        if out is not None and any(k in payload for k in ("token", "clear_token", "only", "workspace")):
             out = devices.update(device_id, token=payload.get("token"), clear_token=bool(payload.get("clear_token")),
-                                 only=payload.get("only") if isinstance(payload.get("only"), list) else None)
+                                 only=payload.get("only") if isinstance(payload.get("only"), list) else None,
+                                 workspace=payload.get("workspace") if "workspace" in payload else None)
         if out is None:
             return _err(404, "No such computer", "not_found")
         router.forget()
