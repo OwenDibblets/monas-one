@@ -207,3 +207,22 @@ def test_cloud_key_filter_and_update(tmp_path):
     assert out["only"] == ["m0"] and "token" not in out
     assert any(p["id"] == "openrouter" for p in c.get("/api/providers").json()["providers"])
     assert oct((tmp_path / "h" / "devices.json").stat().st_mode & 0o777) == "0o600"
+
+
+def test_anthropic_host_gets_its_own_headers(tmp_path):
+    import httpx
+    from fastapi.testclient import TestClient
+    from monas.server import create_app
+    seen = []
+
+    def handler(req):
+        seen.append(dict(req.headers))
+        ok = req.headers.get("x-api-key") == "k" and req.headers.get("anthropic-version")
+        return httpx.Response(200, json={"data": [{"id": "claude-x"}]}) if ok else httpx.Response(400, json={"error": "anthropic-version header is required"})
+
+    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), client=("127.0.0.1", 1))
+    r = c.post("/api/devices/test", json={"url": "https://api.anthropic.com/v1", "kind": "openai", "token": "k"}).json()
+    assert r["ok"] and r["models"] == ["claude-x"]
+    plain = c.post("/api/devices/test", json={"url": "https://other.example/v1", "kind": "openai", "token": "k"}).json()
+    assert not plain["ok"]
+    assert "x-api-key" not in seen[-1]  # the key is only sent as a header Anthropic asked for
