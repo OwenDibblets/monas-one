@@ -1,0 +1,23 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build pytest fastapi uvicorn httpx
+      - run: pip install -e . && python -m pytest -q
+      - run: python -m build --wheel --outdir out
+      - run: cd out && sha256sum *.whl > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.whl
+            out/SHA256SUMS

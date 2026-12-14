@@ -1,0 +1,2 @@
+Manrope (Mikhail Sharanda) and JetBrains Mono (JetBrains) are licensed under the SIL Open Font License 1.1.
+Both may be bundled and redistributed with this app. Files are the latin subsets from the Fontsource packages.
