@@ -46,6 +46,19 @@ def _origin_and_v1(base: str) -> tuple[str, str]:
     return origin + path, origin + path + "/v1"
 
 
+def _service_words(resp: httpx.Response) -> str:
+    """What the service itself said, short, with anything key-shaped blanked out."""
+    import re
+    try:
+        data = resp.json()
+        err = data.get("error", data) if isinstance(data, dict) else data
+        text = err.get("message") if isinstance(err, dict) else str(err)
+    except Exception:
+        text = resp.text
+    text = re.sub(r"(sk|key|AIza)[-_A-Za-z0-9]{8,}", "[hidden]", " ".join(str(text or "").split()))[:180]
+    return f": {text}" if text else ""
+
+
 def _describe(exc: Exception, url: str) -> str:
     """Human, specific text for a failed request."""
     if isinstance(exc, httpx.HTTPStatusError):
@@ -54,7 +67,7 @@ def _describe(exc: Exception, url: str) -> str:
             return f"needs an access token ({code}); add the token for this computer"
         if code == 404:
             return "answered 404: that address is up but has no model list; check the port and the /v1 part"
-        return f"answered with error {code}"
+        return f"answered with error {code}" + _service_words(exc.response)
     if isinstance(exc, httpx.TimeoutException):
         return "no answer in time; is it awake and on Tailscale?"
     if isinstance(exc, httpx.ConnectError):
@@ -84,12 +97,22 @@ def _ids_native(data) -> list[str]:
     return out
 
 
+def auth_for(url: str, token: str | None) -> dict:
+    """Headers that carry a key. Anthropic's own host wants x-api-key and a version header as well."""
+    if not token:
+        return {}
+    h = {"Authorization": f"Bearer {token}"}
+    if "api.anthropic.com" in (url or ""):
+        h.update({"x-api-key": token, "anthropic-version": "2023-06-01"})
+    return h
+
+
 async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: str | None = None) -> dict:
     """Probe one address without touching any saved state.
 
     Returns {ok, state, models, latency_ms, error, tried:[{url, status, note}]}.
     """
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    headers = auth_for(url, token)
     tried: list[dict] = []
     base = normalize_url(url, lenient=True)
     p = urlparse(base)
@@ -241,7 +264,7 @@ class DeviceRegistry:
 
     def auth_headers(self, ref: str) -> dict:
         d = self.get(ref)
-        return {"Authorization": f"Bearer {d['token']}"} if d and d.get("token") else {}
+        return auth_for(d["url"], d["token"]) if d and d.get("token") else {}
 
     def remove(self, device_id: str) -> bool:
         before = len(self._devices)
