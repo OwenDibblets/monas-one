@@ -23,6 +23,98 @@ from typing import Any
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 CHANNEL_HEADER = "x-monas-channel"
+CLOUD_HOSTS = ("api.anthropic.com", "api.openai.com", "openrouter.ai", "generativelanguage.googleapis.com",
+               "api.groq.com", "api.together.xyz", "api.mistral.ai", "api.deepseek.com")
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def is_cloud_url(url: str | None) -> bool:
+    """True when the address is a well-known cloud API (the host or a subdomain of it).
+
+    The host is read the way httpx will read it (IDNA-normalised), and anything that cannot be
+    parsed, or has no host, counts as cloud (fail closed).
+    """
+    import httpx
+
+    u = (url or "").strip()
+    if u and "://" not in u:
+        u = "http://" + u
+    try:
+        host = (httpx.URL(u).host or "").lower().rstrip(".")
+    except Exception:
+        return True
+    if not host:
+        return True
+    return any(host == h or host.endswith("." + h) for h in CLOUD_HOSTS)
+
+
+def flag_true(value: Any) -> bool:
+    """Truthiness for on/off settings that may arrive as text. Only clear 'off' words are false."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(value)
+
+
+def host_allowed(host_header: str | None, machine_names: "set[str] | None" = None) -> bool:
+    """DNS-rebinding defence: a request with no token must name this machine in its Host header."""
+    h = (host_header or "").strip().lower()
+    if not h:
+        return False
+    if h.startswith("["):
+        end = h.find("]")
+        name = h[1:end] if end > 0 else ""
+    else:
+        name = h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if name in LOOPBACK_HOSTS:
+        return True
+    return name in {n.lower() for n in (machine_names or set()) if n}
+
+
+def machine_host_names() -> set[str]:
+    import socket
+
+    try:
+        full = socket.gethostname().lower()
+    except OSError:
+        return set()
+    return {full, full.split(".")[0]}
+
+
+_UNSET: Any = object()
+
+
+def _norm(name: str | None) -> str:
+    return (name or "").strip().casefold()
+
+
+MEMORY_LIMITS = {"max_snippets": (5, 1, 20), "max_chars": (2000, 100, 20000)}
+MEMORY_TIMEOUT_DEFAULT, MEMORY_TIMEOUT_MAX = 8.0, 60.0
+
+
+def clean_memory(raw: Any) -> dict:
+    """Validate the memory lookup config. Raises ValueError. The command is a list, never a shell string."""
+    import math
+
+    if not isinstance(raw, dict):
+        raise ValueError("memory config must be an object")
+    cmd = raw.get("command")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) and c.strip() for c in cmd):
+        raise ValueError("command must be a non-empty list of strings")
+    out: dict[str, Any] = {"command": [str(c) for c in cmd]}
+    t = raw.get("timeout", MEMORY_TIMEOUT_DEFAULT)
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
+        raise ValueError("timeout must be a number of seconds")
+    if t <= 0 or t > MEMORY_TIMEOUT_MAX:
+        raise ValueError(f"timeout must be above 0 and at most {int(MEMORY_TIMEOUT_MAX)} seconds")
+    out["timeout"] = float(t)
+    for key, (default, lo, hi) in MEMORY_LIMITS.items():
+        val = raw.get(key, default)
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(f"{key} must be a whole number")
+        out[key] = min(max(val, lo), hi)
+    return out
 
 
 class NoRoute(Exception):
@@ -53,6 +145,7 @@ class HubConfig:
         self.token_hash: str | None = None
         self.routes: list[dict] = []
         self.channels: dict[str, dict] = {}
+        self.memory: dict | None = None
         self._load()
 
     # ---- persistence -------------------------------------------------
@@ -69,17 +162,23 @@ class HubConfig:
         chans = data.get("channels", {})
         self.channels = {k: self._clean_channel(v) for k, v in chans.items()
                          if isinstance(v, dict)} if isinstance(chans, dict) else {}
+        try:
+            self.memory = clean_memory(data["memory"]) if data.get("memory") else None
+        except ValueError:
+            self.memory = None
 
     @staticmethod
     def _clean_channel(v: dict) -> dict:
-        out = {"local_only": bool(v.get("local_only"))}
+        memory = bool(v.get("memory"))
+        out = {"local_only": bool(v.get("local_only")) or memory, "memory": memory}
         if v.get("model"):
             out["model"] = str(v["model"]).strip()
         return out
 
     def _save(self) -> None:
         write_private(self.path, json.dumps(
-            {"token_hash": self.token_hash, "routes": self.routes, "channels": self.channels}, indent=2))
+            {"token_hash": self.token_hash, "routes": self.routes, "channels": self.channels,
+             "memory": self.memory}, indent=2))
 
     # ---- token -------------------------------------------------------
     @property
@@ -144,26 +243,60 @@ class HubConfig:
             self._save()
 
     # ---- channels ----------------------------------------------------
-    def set_channel(self, name: str, local_only: bool, model: str | None = None) -> dict:
+    def _channel_key(self, name: str | None) -> str | None:
+        want = _norm(name)
+        if not want:
+            return None
+        return next((k for k in self.channels if _norm(k) == want), None)
+
+    def channel(self, name: str | None) -> dict | None:
+        """Channel settings by name, ignoring case and surrounding spaces."""
+        key = self._channel_key(name)
+        return self.channels[key] if key is not None else None
+
+    def set_channel(self, name: str, local_only: "bool | None" = None, model: Any = _UNSET,
+                    memory: bool | None = None) -> dict:
+        """Create or update a channel. A field left out (None, or _UNSET for model) keeps its old value."""
         name = (name or "").strip()
         if not name:
             raise ValueError("name is required")
-        self.channels[name] = self._clean_channel({"local_only": local_only, "model": model})
+        old_key = self._channel_key(name)
+        old = self.channels[old_key] if old_key is not None else {}
+        if memory is None:
+            memory = bool(old.get("memory"))
+        if local_only is None:
+            local_only = bool(old.get("local_only"))
+        if model is _UNSET:
+            model = old.get("model")
+        if old_key is not None:
+            del self.channels[old_key]
+        self.channels[name] = self._clean_channel({"local_only": local_only, "model": model, "memory": memory})
         self._save()
         return {"name": name, **self.channels[name]}
 
     def default_model(self, channel: str | None) -> str | None:
-        return self.channels.get(channel or "", {}).get("model")
+        return (self.channel(channel) or {}).get("model")
 
     def remove_channel(self, name: str) -> bool:
-        if name not in self.channels:
+        key = self._channel_key(name)
+        if key is None:
             return False
-        del self.channels[name]
+        del self.channels[key]
         self._save()
         return True
 
     def is_local_only(self, channel: str | None) -> bool:
-        return bool(channel and self.channels.get(channel, {}).get("local_only"))
+        c = self.channel(channel)
+        return bool(c and (c.get("local_only") or c.get("memory")))
+
+    def has_memory(self, channel: str | None) -> bool:
+        c = self.channel(channel)
+        return bool(c and c.get("memory"))
+
+    def set_memory(self, raw: Any) -> dict:
+        self.memory = clean_memory(raw)
+        self._save()
+        return dict(self.memory)
 
     def view(self) -> dict:
         return {"has_token": self.has_token, "routes": list(self.routes),
@@ -233,7 +366,7 @@ class Router:
         return out
 
     async def resolve(self, model: str | None, channel: str | None = None, force: bool = False,
-                      force_local: bool = False) -> dict:
+                      force_local: bool = False, exclude: "set[str] | None" = None) -> dict:
         """Return {"device", "upstream_model", "route"}.
 
         A model name you set up (a route) wins. Otherwise any model a computer reported by itself is
@@ -256,7 +389,7 @@ class Router:
         who = f"Channel '{channel}'" if channel and self.config.is_local_only(channel) else "This request"
         blocked = skipped = 0
         for dev, upstream, route in options:
-            if dev.get("state") != "online":
+            if dev.get("state") != "online" or (exclude and dev.get("id") in exclude):
                 skipped += 1
                 continue
             if local_only and dev.get("cloud"):
@@ -302,8 +435,11 @@ def split_channel(request: dict, headers, config: "HubConfig | None" = None) -> 
     """
     body: dict[str, Any] = dict(request)
     from_body = body.pop("channel", None)
+    if from_body is not None and not isinstance(from_body, str):
+        raise ValueError("channel must be a text value")
     channel = headers.get(CHANNEL_HEADER) or from_body
-    channel = str(channel) if channel else None
+    channel = str(channel).strip() if channel else None
+    channel = channel or None
     if config is not None and channel and body.get("model") in (None, "", "default"):
         default = config.default_model(channel)
         if default:

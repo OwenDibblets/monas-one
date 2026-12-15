@@ -22,7 +22,9 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from . import discovery
 from .devices import DeviceRegistry, normalize_url
-from .hub import HubConfig, NoRoute, Router, bearer, is_direct_loopback, needs_auth, split_channel
+from . import memory as mem
+from .hub import (HubConfig, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
+                  machine_host_names, needs_auth, split_channel)
 from .parser import StreamSplitter, parse_reply
 from .tasks import TaskStore
 from .updater import Updater
@@ -119,7 +121,13 @@ def _resolve(comp: Completion, tools) -> tuple[str, str, list]:
     return comp.reasoning, comp.content, []
 
 
-def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_transport=None) -> FastAPI:
+def connect_failed(exc: BaseException) -> bool:
+    """The engine could not be reached at all, so nothing was sent or received."""
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_transport=None,
+               health_watch: bool = False) -> FastAPI:
     data_dir = Path(data_dir) if data_dir else default_data_dir()
     logs = LogBuffer()
     started = time.time()
@@ -132,7 +140,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     tasks = TaskStore(data_dir / "tasks.json")
     running: set = set()
 
-    app = FastAPI(title="monas one", version=__version__)
+    app = FastAPI(title="monas one", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.devices, app.state.router, app.state.logs = hub, devices, router, logs
 
     def upstream_for(hit: dict) -> Upstream:
@@ -151,6 +159,31 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         for key in [k for k in upstreams if device_id is None or k[0] == device_id]:
             await upstreams.pop(key).close()
 
+    async def prepare_memory(messages: list, channel: str | None) -> tuple[list, str | None]:
+        """For a memory channel: fetch notes and put them at the front. Returns (messages, status or None).
+
+        The returned list is a copy used for this request only; the notes are never stored or logged.
+        """
+        if not hub.has_memory(channel):
+            return messages, None
+        res = await mem.fetch_notes(hub.memory, mem.last_user_text(messages))
+        if res.status == "used":
+            return mem.inject(messages, res.snippets), "used"
+        return messages, res.status
+
+    async def complete_with_failover(req: dict, hit: dict, channel: str | None, force_local: bool):
+        """Complete on the chosen device; if it cannot be reached, drop the stale probe and try the next route once."""
+        try:
+            return await upstream_for(hit).complete(req), hit
+        except Exception as exc:
+            if not connect_failed(exc):
+                raise
+        logs.add("error", f"{hit['device']['name']}: could not connect; trying the next route")
+        router.forget()
+        hit = await router.resolve(req.get("model"), channel, force=True, force_local=force_local,
+                                   exclude={hit["device"]["id"]})
+        return await upstream_for(hit).complete(req), hit
+
     async def run_completion(messages: list, model: str | None, channel: str | None, force_local: bool) -> dict:
         """One non-streaming completion through the router, used by tasks."""
         _, req = split_channel({"model": model, "messages": messages, "channel": channel}, {}, hub)
@@ -159,8 +192,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             if not names:
                 raise NoRoute("No models found yet. Link a computer under Computers.", 404)
             req["model"] = names[0]
+        force_local = force_local or hub.has_memory(channel)
         hit = await router.resolve(req["model"], channel, force_local=force_local)
-        comp = await upstream_for(hit).complete(req)
+        req["messages"], _ = await prepare_memory(req["messages"], channel)
+        comp, hit = await complete_with_failover(req, hit, channel, force_local)
         reasoning, content, _calls = _resolve(comp, None)
         return {"content": content, "reasoning": reasoning, "device": hit["device"]["name"]}
 
@@ -186,15 +221,42 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         running.add(job)
         job.add_done_callback(running.discard)
 
+    def _cross_site(request: Request) -> bool:
+        """A browser page on another site is calling us (CSRF). Plain clients send neither header."""
+        site = request.headers.get("sec-fetch-site")
+        if site is not None and site.strip().lower() not in ("same-origin", "none"):
+            return True
+        origin = request.headers.get("origin")
+        if origin is not None:
+            from urllib.parse import urlparse
+            try:
+                netloc = urlparse(origin).netloc.lower()
+            except ValueError:
+                return True
+            return netloc != (request.headers.get("host") or "").strip().lower()
+        return False
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         """Bearer-token check for /v1 and /api once a token is set. This computer's own window is exempt."""
-        if hub.has_token and needs_auth(request.url.path):
+        if needs_auth(request.url.path):
+            has_token = hub.has_token and hub.check_token(bearer(request.headers))
+            if not has_token and _cross_site(request):
+                logs.add("error", f"{request.method} {request.url.path} 403 (cross-site request)")
+                return JSONResponse({"error": {"message": "Cross-site requests are not allowed", "type": "forbidden"}},
+                                    status_code=403)
             host = request.client.host if request.client else None
-            if not is_direct_loopback(host, request.headers) and not hub.check_token(bearer(request.headers)):
+            direct = is_direct_loopback(host, request.headers)
+            has_valid_token = hub.has_token and hub.check_token(bearer(request.headers))
+            if hub.has_token and not direct and not has_valid_token:
                 logs.add("error", f"{request.method} {request.url.path} 401 (missing or wrong token)")
                 return JSONResponse({"error": {"message": "Missing or wrong token", "type": "unauthorized"}},
                                     status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            # Loopback with no token is trusted only if the Host header names this machine (DNS rebinding).
+            if direct and not has_valid_token and not host_allowed(request.headers.get("host"), machine_host_names()):
+                logs.add("error", f"{request.method} {request.url.path} 403 (unexpected Host header)")
+                return JSONResponse({"error": {"message": "Unexpected Host header", "type": "forbidden"}},
+                                    status_code=403)
         return await call_next(request)
 
     @app.middleware("http")
@@ -214,6 +276,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             extra += f" via={request.state.via}"
         if getattr(request.state, "gen_tps", None):
             extra += f" {request.state.gen_tps} tok/s"
+        for k, v in (getattr(request.state, "resp_headers", None) or {}).items():
+            response.headers[k] = v
         level = "error" if response.status_code >= 400 else "info"
         logs.add(level, f"{request.method} {request.url.path} {response.status_code} {int((time.perf_counter() - t0) * 1000)}ms{extra}")
         return response
@@ -228,11 +292,14 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     # ---- updates ----------------------------------------------------------
     updater = Updater(data_dir, __version__)
+    app.state.updater = updater
 
-    def _may_change_code(request: Request) -> None:
-        # Changing the update source or installing needs the hub token, or the window on this computer.
+    def _privileged(request: Request) -> None:
+        # Installing code or running commands needs the hub token, or the window on this computer.
         if not hub.has_token and not is_direct_loopback(request.client.host if request.client else None, request.headers):
             raise HTTPException(403, "Set an access token in Settings, or do this from the monas window on the hub computer.")
+
+    _may_change_code = _privileged
 
     @app.get("/api/update")
     async def update_info():
@@ -240,14 +307,13 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     @app.put("/api/update")
     async def update_source(payload: dict, request: Request):
+        # The update source is pinned in code. Older clients may still send a repo; it is ignored.
         _may_change_code(request)
-        try:
-            return updater.set_source(str(payload.get("repo") or ""))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
+        return updater.settings()
 
     @app.post("/api/update/check")
-    async def update_check():
+    async def update_check(request: Request):
+        _may_change_code(request)
         return await updater.check()
 
     @app.post("/api/update/apply")
@@ -259,6 +325,21 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     async def update_rollback(request: Request, payload: dict | None = None):
         _may_change_code(request)
         return await updater.rollback(restart=bool((payload or {}).get("restart", True)))
+
+    if health_watch:
+        async def _status_answers() -> bool:
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as c:
+                return (await c.get(f"http://127.0.0.1:{port}/api/status")).status_code == 200
+
+        @app.on_event("startup")
+        async def _watch_start():
+            out = await updater.begin_start()
+            if out["action"] == "rolled_back":
+                logs.add("error", f"start was not healthy twice; rolled back to {out['installed']}")
+                return
+            job = asyncio.get_running_loop().create_task(updater.watch_health(_status_answers))
+            running.add(job)
+            job.add_done_callback(running.discard)
 
     @app.get("/health")
     async def health():
@@ -293,7 +374,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         return {"devices": await devices.list()}
 
     @app.post("/api/devices")
-    async def add_device(payload: dict):
+    async def add_device(payload: dict, request: Request):
+        _privileged(request)
         try:
             device = devices.add(payload.get("name"), payload.get("url"), payload.get("kind"),
                                  cloud=bool(payload.get("cloud")), token=payload.get("token") or None,
@@ -343,7 +425,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         return out if out is not None else _err(404, "No such computer", "not_found")
 
     @app.patch("/api/devices/{device_id}")
-    async def patch_device(device_id: str, payload: dict):
+    async def patch_device(device_id: str, payload: dict, request: Request):
+        _privileged(request)
         out = devices.set_flags(device_id, payload.get("always_on"), payload.get("cloud"))
         if out is not None and any(k in payload for k in ("token", "clear_token", "only", "workspace")):
             out = devices.update(device_id, token=payload.get("token"), clear_token=bool(payload.get("clear_token")),
@@ -351,11 +434,13 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                                  workspace=payload.get("workspace") if "workspace" in payload else None)
         if out is None:
             return _err(404, "No such computer", "not_found")
+        await close_upstreams(device_id)  # a changed token or model list must take effect now
         router.forget()
         return out
 
     @app.delete("/api/devices/{device_id}")
-    async def remove_device(device_id: str):
+    async def remove_device(device_id: str, request: Request):
+        _privileged(request)
         if not devices.remove(device_id):
             return _err(404, "No such computer", "not_found")
         hub.drop_device({device_id})
@@ -375,9 +460,11 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     @app.post("/api/tasks")
     async def add_task(payload: dict):
+        if payload.get("channel") is not None and not isinstance(payload.get("channel"), str):
+            return _err(400, "channel must be a text value")
         try:
             t = tasks.create(payload.get("prompt"), payload.get("channel"), payload.get("model"),
-                             bool(payload.get("local_only")))
+                             flag_true(payload.get("local_only")))
         except ValueError as exc:
             return _err(400, str(exc))
         start_task(t["id"])
@@ -438,32 +525,63 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         return {"ok": True}
 
     @app.put("/api/hub/channels/{name}")
-    async def put_channel(name: str, payload: dict):
+    async def put_channel(name: str, payload: dict, request: Request):
+        _privileged(request)
         try:
-            return hub.set_channel(name, bool(payload.get("local_only")), payload.get("model") or None)
+            return hub.set_channel(
+                name, flag_true(payload["local_only"]) if "local_only" in payload else None,
+                (payload.get("model") or None) if "model" in payload else _UNSET,
+                flag_true(payload["memory"]) if "memory" in payload else None)
         except ValueError as exc:
             return _err(400, str(exc))
 
     @app.delete("/api/hub/channels/{name}")
-    async def delete_channel(name: str):
+    async def delete_channel(name: str, request: Request):
+        _privileged(request)
         if not hub.remove_channel(name):
             return _err(404, "No such channel", "not_found")
         return {"ok": True}
 
+    @app.get("/api/hub/memory")
+    async def get_memory(request: Request):
+        _privileged(request)
+        return hub.memory or {"command": [], "timeout": 8.0, "max_snippets": 5, "max_chars": 2000}
+
+    @app.put("/api/hub/memory")
+    async def put_memory(payload: dict, request: Request):
+        _privileged(request)
+        try:
+            return hub.set_memory(payload)
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.get("/api/hub/memory/test")
+    async def test_memory(request: Request):
+        _privileged(request)
+        res = await mem.fetch_notes(hub.memory, "test")  # snippet text is never returned
+        out = {"ok": res.status != "unavailable", "count": len(res.snippets), "ms": res.ms}
+        if res.error:
+            out["error"] = res.error
+        return out
+
     @app.post("/api/hub/token/rotate")
-    async def rotate_token():
+    async def rotate_token(request: Request):
+        _privileged(request)
         token = hub.rotate_token()
         logs.add("info", "access token replaced")
         return {"token": token, "note": "Shown once. Clients send it as 'Authorization: Bearer <token>'."}
 
     @app.delete("/api/hub/token")
-    async def clear_token():
+    async def clear_token(request: Request):
+        _privileged(request)
         hub.clear_token()
         logs.add("info", "access token removed; the hub is open to the tailnet")
         return {"ok": True}
 
     @app.post("/api/hub/resolve")
     async def resolve(payload: dict):
+        if payload.get("channel") is not None and not isinstance(payload.get("channel"), str):
+            return _err(400, "channel must be a text value")
         return await router.dry_run(str(payload.get("model") or ""), payload.get("channel") or None)
 
     # ---- the OpenAI-compatible address apps use --------------------------
@@ -473,9 +591,18 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     @app.post("/v1/chat/completions")
     async def chat(request: dict, http: Request):
-        channel, request = split_channel(request, http.headers, hub)
+        try:
+            channel, request = split_channel(request, http.headers, hub)
+        except ValueError as exc:
+            return _err(400, str(exc))
         body_flag = request.pop("local_only", False)
-        force_local = bool(body_flag) or http.headers.get(LOCAL_HEADER, "").lower() in ("1", "true", "yes")
+        force_local = flag_true(body_flag) or flag_true(http.headers.get(LOCAL_HEADER, ""))
+        resp_headers: dict = {}
+        http.state.resp_headers = resp_headers
+        if channel and hub.channel(channel) is None:
+            resp_headers["X-Monas-Channel-Known"] = "false"  # an unknown channel is never treated as local-only
+        if hub.has_memory(channel):
+            force_local = True  # memory notes never leave this network
         try:
             hit = await router.resolve(request.get("model"), channel, force_local=force_local)
         except NoRoute as exc:
@@ -483,6 +610,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
         if not request.get("messages"):
             raise HTTPException(400, "messages is required")
+        if isinstance(request["messages"], list):
+            request["messages"], mem_status = await prepare_memory(request["messages"], channel)
+            if mem_status:
+                resp_headers["X-Monas-Memory"] = mem_status
         backend = upstream_for(hit)
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
@@ -500,19 +631,37 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         # Plain chat streams live. Tool requests are buffered so tool calls can be parsed.
         if stream and not tools:
             async def live():
+                nonlocal hit, backend
                 yield _chunk(cid, model, {"role": "assistant", "content": ""})
                 splitter = StreamSplitter(in_think=False)
-                first, pieces = None, 0
-                try:
-                    async for piece in backend.stream_text(request):
-                        if piece:
-                            pieces += 1
-                            first = first or time.perf_counter()
-                        for kind, text in splitter.feed(piece):
-                            yield _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
-                except httpx.HTTPError as exc:
-                    logs.add("error", f"{hit['device']['name']}: {exc.__class__.__name__}")
-                    yield _chunk(cid, model, {"content": f"\n[{hit['device']['name']} stopped answering]"})
+                first, pieces, retried = None, 0, False
+                while True:
+                    try:
+                        async for piece in backend.stream_text(request):
+                            if piece:
+                                pieces += 1
+                                first = first or time.perf_counter()
+                            for kind, text in splitter.feed(piece):
+                                yield _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
+                        break
+                    except httpx.HTTPError as exc:
+                        if connect_failed(exc) and not retried and pieces == 0:
+                            # Could not connect, so no byte came back yet: try the next route once.
+                            retried = True
+                            logs.add("error", f"{hit['device']['name']}: could not connect; trying the next route")
+                            router.forget()
+                            try:
+                                hit = await router.resolve(request.get("model"), channel, force=True,
+                                                           force_local=force_local, exclude={hit["device"]["id"]})
+                            except NoRoute as nr:
+                                yield _chunk(cid, model, {"content": f"\n[{nr}]"})
+                                break
+                            backend = upstream_for(hit)
+                            backend.last_stats = None
+                            continue
+                        logs.add("error", f"{hit['device']['name']}: {exc.__class__.__name__}")
+                        yield _chunk(cid, model, {"content": f"\n[{hit['device']['name']} stopped answering]"})
+                        break
                 for kind, text in splitter.flush():
                     yield _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
                 timings = build_timings(t0, first, time.perf_counter(), 0, pieces, backend.last_stats)
@@ -525,7 +674,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return StreamingResponse(live(), media_type="text/event-stream")
 
         try:
-            comp = await backend.complete(request)
+            comp, hit = await complete_with_failover(request, hit, channel, force_local)
+        except NoRoute as exc:
+            kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
+            return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
         except Exception as exc:
             logs.add("error", f"{hit['device']['name']}: {exc}")
             return JSONResponse({"error": {"message": f"{hit['device']['name']} failed: {exc}", "type": "backend_error"}},

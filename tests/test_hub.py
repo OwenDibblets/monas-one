@@ -31,7 +31,7 @@ def upstream_handler(seen):
 def make_hub(tmp_path):
     seen = []
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
-    return TestClient(app), app.state, seen
+    return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)), app.state, seen
 
 
 def add(c, name, url, **kw):
@@ -162,6 +162,7 @@ def test_token_guards_api_and_v1_but_not_health_or_ui(tmp_path):
     assert c.get("/v1/models").status_code == 200  # open until a token exists
     token = c.post("/api/hub/token/rotate", json={}).json()["token"]
     assert token.startswith("mo-")
+    c = TestClient(c.app, base_url="http://testserver", client=("testclient", 5000))  # a remote client from here on
     assert c.get("/v1/models").status_code == 401
     assert c.get("/api/status").status_code == 401
     assert c.get("/v1/models", headers={"Authorization": "Bearer wrong"}).status_code == 401
@@ -185,7 +186,7 @@ def test_loopback_rules():
 def test_loopback_client_skips_the_token(tmp_path):
     app = create_app(data_dir=tmp_path / "home")
     app.state.hub.rotate_token()
-    local = TestClient(app, client=("127.0.0.1", 5000))
+    local = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
     assert local.get("/v1/models").status_code == 200
     assert local.get("/v1/models", headers={"X-Forwarded-For": "100.1.1.1"}).status_code == 401
 
@@ -197,7 +198,7 @@ def test_channel_default_model_is_used_when_request_names_none(tmp_path):
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "qwen4-fast", "device": "pc", "upstream_model": "m1"})
     r = c.put("/api/hub/channels/mindcorpus", json={"local_only": True, "model": "qwen4-fast"}).json()
-    assert r == {"name": "mindcorpus", "local_only": True, "model": "qwen4-fast"}
+    assert r == {"name": "mindcorpus", "local_only": True, "memory": False, "model": "qwen4-fast"}
     resp = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "mindcorpus"},
                   json={"messages": [{"role": "user", "content": "hi"}]})
     assert resp.status_code == 200 and seen[-1][1]["model"] == "m1"
@@ -209,7 +210,7 @@ def test_channel_default_model_is_used_when_request_names_none(tmp_path):
 def test_channel_without_default_is_unchanged(tmp_path):
     c, rt, seen = make_hub(tmp_path)
     c.put("/api/hub/channels/gateway", json={"local_only": False})
-    assert c.get("/api/hub").json()["channels"] == [{"name": "gateway", "local_only": False}]
+    assert c.get("/api/hub").json()["channels"] == [{"name": "gateway", "local_only": False, "memory": False}]
     assert ask(c, model="default", channel="gateway").status_code == 404  # nothing named 'default' and no channel model
 
 
@@ -257,7 +258,7 @@ def raw_tool_handler(request: httpx.Request) -> httpx.Response:
 
 def test_raw_tool_calls_from_an_engine_come_out_structured(tmp_path):
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(raw_tool_handler))
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "qwen4", "device": "pc"})
     tools = [{"type": "function", "function": {"name": "terminal", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}]
@@ -269,7 +270,7 @@ def test_raw_tool_calls_from_an_engine_come_out_structured(tmp_path):
 
 def test_plain_stream_is_relayed_and_split_into_reasoning_and_content(tmp_path):
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(raw_tool_handler))
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "qwen4", "device": "pc"})
     r = ask(c, stream=True)
@@ -288,7 +289,7 @@ def test_missing_messages_is_a_400_and_root_serves_the_app(tmp_path):
     page = c.get("/")
     assert page.status_code == 200 and "monas one" in page.text
     assert c.get("/ui/fonts/manrope-800.woff2").status_code == 200
-    assert c.get("/ui/brand/mark-night.svg").status_code == 200
+    assert c.get("/ui/brand/mark-black.svg").status_code == 200
     assert c.get("/api/status").json()["devices"] == 1
 
 
@@ -308,7 +309,7 @@ def wait_for(c, task_id, want, tries=60):
 def test_task_runs_in_the_background_then_waits_for_review(tmp_path):
     seen = []
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as c:
         add(c, "pc", "http://pc.ts:8080")
         c.put("/api/hub/routes", json={"name": "qwen4", "device": "pc", "upstream_model": "m1"})
         t = c.post("/api/tasks", json={"prompt": "Plan my week"}).json()
@@ -330,7 +331,7 @@ def test_task_runs_in_the_background_then_waits_for_review(tmp_path):
 def test_task_in_a_local_only_channel_never_reaches_cloud(tmp_path):
     seen = []
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as c:
         add(c, "cloud", "http://cloud.ts", cloud=True)
         c.put("/api/hub/routes", json={"name": "big", "device": "cloud"})
         c.put("/api/hub/channels/mindcorpus", json={"local_only": True})
@@ -342,7 +343,7 @@ def test_task_in_a_local_only_channel_never_reaches_cloud(tmp_path):
 def test_task_input_errors_and_persistence(tmp_path):
     seen = []
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as c:
         assert c.post("/api/tasks", json={"prompt": "  "}).status_code == 400
         assert c.get("/api/tasks/nope").status_code == 404 and c.delete("/api/tasks/nope").status_code == 404
         t = c.post("/api/tasks", json={"prompt": "no models set up"}).json()  # nothing to run it on
@@ -379,7 +380,7 @@ def test_discovered_models_respect_local_only_and_remember_offline(tmp_path):
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {}})
 
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(handler))
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
     add(c, "cloud", "http://cloud.ts", cloud=True)
     assert ask(c, model="big-cloud").status_code == 200
     assert ask(c, model="big-cloud", local_only=True).status_code == 403
@@ -395,7 +396,7 @@ def test_discovered_models_respect_local_only_and_remember_offline(tmp_path):
 def test_task_with_no_model_uses_the_first_one_found(tmp_path):
     seen = []
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as c:
         add(c, "pc", "http://pc.ts:8080")
         t = c.post("/api/tasks", json={"prompt": "hello"}).json()
         assert wait_for(c, t["id"], "ready")["status"] == "ready" and seen[0][1]["model"] == "pc.ts-model"

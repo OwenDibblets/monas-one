@@ -9,7 +9,7 @@ from monas.server import create_app
 
 def mk(tmp_path, handler=None):
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(handler) if handler else None)
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
 
 
 def probe_handler(request: httpx.Request) -> httpx.Response:
@@ -196,7 +196,7 @@ def test_cloud_key_filter_and_update(tmp_path):
             return httpx.Response(200, json={"data": [{"id": f"m{i}"} for i in range(5)]})
         return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": {}})
 
-    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), client=("127.0.0.1", 1))
+    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), base_url="http://127.0.0.1", client=("127.0.0.1", 1))
     r = c.post("/api/devices", json={"name": "OpenRouter", "url": "https://x.ai/v1", "kind": "openai", "cloud": True, "token": "sk-secret", "only": ["m1", "m3"]}).json()
     assert r["cloud"] and r["models"] == ["m1", "m3"] and r["models_all"] and "token" not in r and r["has_token"]
     assert "sk-secret" not in c.get("/api/devices").text
@@ -220,7 +220,7 @@ def test_anthropic_host_gets_its_own_headers(tmp_path):
         ok = req.headers.get("x-api-key") == "k" and req.headers.get("anthropic-version")
         return httpx.Response(200, json={"data": [{"id": "claude-x"}]}) if ok else httpx.Response(400, json={"error": "anthropic-version header is required"})
 
-    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), client=("127.0.0.1", 1))
+    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), base_url="http://127.0.0.1", client=("127.0.0.1", 1))
     r = c.post("/api/devices/test", json={"url": "https://api.anthropic.com/v1", "kind": "openai", "token": "k"}).json()
     assert r["ok"] and r["models"] == ["claude-x"]
     plain = c.post("/api/devices/test", json={"url": "https://other.example/v1", "kind": "openai", "token": "k"}).json()
@@ -240,7 +240,7 @@ def test_anthropic_workspace_header_is_sent_and_never_returned(tmp_path):
             return httpx.Response(400, json={"error": {"message": "workspace id header must be included"}})
         return httpx.Response(200, json={"data": [{"id": "claude-x"}]})
 
-    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), client=("127.0.0.1", 1))
+    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(handler)), base_url="http://127.0.0.1", client=("127.0.0.1", 1))
     body = {"url": "https://api.anthropic.com/v1", "kind": "openai", "token": "k"}
     bad = c.post("/api/devices/test", json=body).json()
     assert not bad["ok"] and "workspace id header must be included" in bad["error"]

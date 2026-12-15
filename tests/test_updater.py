@@ -41,7 +41,6 @@ def transport(rel, wheel=WHEEL, sums_hash=SHA, seen=None):
 def mk(tmp_path, rel, cur="0.3.1", installed=None, **kw):
     inst = installed if installed is not None else []
     u = Updater(tmp_path, cur, transport=transport(rel, **kw), installer=inst.append)
-    u.set_source("o/r")
     return u, inst
 
 
@@ -54,13 +53,19 @@ def test_versions():
     assert not U.is_newer("0.3.0", "0.3.1") and not U.is_newer("1.0.0", "1.0") and U.is_newer("v0.4", "0.3.9")
 
 
-def test_settings_validation_and_perms(tmp_path):
+def test_update_source_is_pinned(tmp_path):
     u = Updater(tmp_path, "0.3.1")
-    for bad in ["x", "a/b/c", "../x/y", "o/r; rm", "https://github.com/o/r", "o/"]:
-        with pytest.raises(ValueError):
-            u.set_source(bad)
-    assert u.set_source("owner/my-repo.x")["repo"] == "owner/my-repo.x"
-    assert stat.S_IMODE((tmp_path / "update.json").stat().st_mode) == 0o600
+    assert u.settings()["repo"] == "OwenDibblets/monas-one" == U.PINNED_REPO
+    assert not hasattr(u, "set_source")
+    (tmp_path / "update.json").write_text(json.dumps({"repo": "evil/x"}))  # an old or planted file changes nothing
+    assert Updater(tmp_path, "0.3.1").settings()["repo"] == "OwenDibblets/monas-one"
+
+
+def test_check_uses_the_pinned_repo(tmp_path):
+    seen = []
+    u = Updater(tmp_path, "0.3.1", transport=transport(release(), seen=seen), installer=lambda w: None)
+    run(u.check())
+    assert any("/repos/OwenDibblets/monas-one/releases/latest" in s for s in seen)
 
 
 def test_check_newer_and_digest_field(tmp_path):
@@ -77,7 +82,6 @@ def test_check_older_equal(tmp_path):
 
 
 def test_check_errors(tmp_path):
-    assert "no update source" in run(Updater(tmp_path, "0.3.1").check())["error"]
     r = run(mk(tmp_path / "b", release(sums=False))[0].check())
     assert "SHA256SUMS" in r["error"]
 
@@ -118,14 +122,12 @@ def test_redirect_to_bad_host_refused(tmp_path):
         return httpx.Response(302, headers={"location": "https://evil.example.com/x.whl"})
     inst = []
     u = Updater(tmp_path, "0.3.1", transport=httpx.MockTransport(h), installer=inst.append)
-    u.set_source("o/r")
     assert not run(u.apply())["ok"] and not inst
 
 
 def test_rollback(tmp_path):
     inst = []
     u = Updater(tmp_path, "0.3.1", transport=transport(release("0.4.0")), installer=inst.append)
-    u.set_source("o/r")
     assert not run(u.rollback())["ok"]
     run(u.apply())
     u.current = "0.4.0"
@@ -143,18 +145,97 @@ def test_restart_flag_schedules_exit(tmp_path, monkeypatch):
     assert r["ok"] and r["restart_in_s"] == 1.5 and calls == [1]
 
 
-def test_update_endpoints_exist_and_guard_code_changes(tmp_path):
-    import httpx
+def local_client(tmp_path):
     from fastapi.testclient import TestClient
     from monas.server import create_app
-    c = TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(lambda r: httpx.Response(404))), client=("127.0.0.1", 5000))
-    assert "repo" in c.get("/api/update").json()
-    assert c.put("/api/update", json={"repo": "not a repo"}).status_code == 400
-    assert c.put("/api/update", json={"repo": "owen/monas-one"}).json()["repo"] == "owen/monas-one"
+    return TestClient(create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(lambda r: httpx.Response(404))),
+                      base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+
+
+def test_update_endpoints_pinned_and_guard_code_changes(tmp_path):
+    c = local_client(tmp_path)
+    assert c.get("/api/update").json()["repo"] == "OwenDibblets/monas-one"
+    # PUT is accepted but cannot change the source
+    assert c.put("/api/update", json={"repo": "evil/x"}).json()["repo"] == "OwenDibblets/monas-one"
+    assert c.get("/api/update").json()["repo"] == "OwenDibblets/monas-one"
     # a request that came through Tailscale Serve is not the local window
-    r = c.put("/api/update", json={"repo": "evil/x"}, headers={"X-Forwarded-For": "100.1.1.1"})
-    assert r.status_code == 403
-    assert c.post("/api/update/apply", json={"restart": False}, headers={"X-Forwarded-For": "100.1.1.1"}).status_code == 403
+    fwd = {"X-Forwarded-For": "100.1.1.1"}
+    assert c.put("/api/update", json={"repo": "evil/x"}, headers=fwd).status_code == 403
+    assert c.post("/api/update/check", headers=fwd).status_code == 403
+    assert c.post("/api/update/apply", json={"restart": False}, headers=fwd).status_code == 403
+    assert c.post("/api/update/rollback", json={"restart": False}, headers=fwd).status_code == 403
+
+
+def test_versions_match():
+    import re
+    from pathlib import Path
+    import monas
+    text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
+    assert re.search(r'^version = "([^"]+)"', text, re.M).group(1) == monas.__version__
+
+
+def test_wheel_not_higher_than_current_is_refused(tmp_path):
+    u, inst = mk(tmp_path, release("0.3.1"), cur="0.3.1")
+    assert not run(u.apply())["ok"] and not inst
+    # a release whose check says "available" but whose wheel name is not higher never installs
+    u2, inst2 = mk(tmp_path / "b", release("0.4.0"))
+    async def fake_check():
+        return {"error": None, "available": True, "latest": "0.3.0", "asset_url": "https://github.com/o/r/x.whl", "sha256": SHA}
+    u2.check = fake_check
+    r = run(u2.apply())
+    assert not r["ok"] and "not higher" in r["error"] and not inst2
+
+
+# ---- start-up health watchdog (fakes only)
+def applied(tmp_path, new="0.4.0"):
+    """An Updater after 0.3.1 -> 0.4.0 was applied, plus its installer log."""
+    u, inst = mk(tmp_path, release("0.3.1"), cur="0.3.0")
+    run(u.apply())  # 0.3.0 -> 0.3.1
+    u.current = "0.3.1"
+    u.transport = transport(release(new))
+    run(u.apply())
+    return Updater(tmp_path, new, installer=inst.append), inst
+
+
+def test_new_process_writes_a_marker_and_becomes_healthy(tmp_path):
+    u, _ = applied(tmp_path)
+    assert not (tmp_path / "boot.json").exists()
+    assert run(u.begin_start())["action"] == "started"
+    m = json.loads((tmp_path / "boot.json").read_text())
+    assert m["version"] == "0.4.0" and m["healthy"] is False
+    async def ok():
+        return True
+    assert run(u.watch_health(ok, timeout=1, interval=0.01))
+    assert json.loads((tmp_path / "boot.json").read_text())["healthy"] is True
+
+
+def test_two_unhealthy_starts_in_a_row_roll_back(tmp_path):
+    u, inst = applied(tmp_path)
+    async def never():
+        return False
+    for _ in range(2):  # two starts that never became healthy
+        assert run(u.begin_start(restart=False))["action"] == "started"
+        assert not run(u.watch_health(never, timeout=0.05, interval=0.01))
+    before = len(inst)
+    out = run(u.begin_start(restart=False))
+    assert out["action"] == "rolled_back" and out["installed"] == "0.3.1"
+    assert len(inst) == before + 1 and inst[-1].name.startswith("monas_one-0.3.1")
+
+
+def test_one_bad_start_or_a_healthy_one_in_between_does_not_roll_back(tmp_path):
+    u, inst = applied(tmp_path)
+    run(u.begin_start(restart=False))              # bad start 1 (never healthy)
+    assert run(u.begin_start(restart=False))["action"] == "started"   # bad start 2: still only one failure seen
+    u.mark_healthy()
+    n = len(inst)
+    assert run(u.begin_start(restart=False))["action"] == "started" and len(inst) == n
+    assert json.loads((tmp_path / "boot.json").read_text())["unhealthy_starts"] == 0
+
+
+def test_no_auto_rollback_without_an_applied_update(tmp_path):
+    u = Updater(tmp_path, "0.3.1", installer=lambda w: None)
+    for _ in range(4):
+        assert run(u.begin_start(restart=False))["action"] == "started"
 
 
 def test_release_assets_host_is_allowed():
