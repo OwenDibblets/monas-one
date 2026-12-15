@@ -97,6 +97,16 @@ def _ids_native(data) -> list[str]:
     return out
 
 
+def _loaded_native(data) -> list[str] | None:
+    """LM Studio's native list marks each downloaded model 'loaded' or 'not-loaded'."""
+    rows = data.get("data", []) if isinstance(data, dict) else []
+    if not any(isinstance(m, dict) and "state" in m for m in rows):
+        return None  # this server does not say what is loaded
+    return [m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str)
+            and str(m.get("state") or "").lower() == "loaded"
+            and str(m.get("type") or "").lower() not in ("embeddings", "embedding")]
+
+
 def auth_for(url: str, token: str | None, workspace: str | None = None) -> dict:
     """Headers that carry a key. Anthropic's own host wants x-api-key and a version header as well."""
     if not token:
@@ -132,7 +142,11 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
         if base.endswith(("/v1", "/api/v0", "/api/v1")) and asgiven not in [c[0] for c in candidates]:
             candidates.append((asgiven, "openai"))
         candidates.append((f"{origin}/api/v0/models", "native"))
+        # LM Studio only lists loaded models on /v1/models; its native list has every downloaded one.
+        if kind == "lmstudio":
+            candidates.insert(0, candidates.pop())
     models: list[str] = []
+    loaded: list[str] | None = None
     first_error: str | None = None
     answered = False
     for target, style in candidates:
@@ -148,6 +162,8 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 found = [data["model"]] if isinstance(data, dict) and data.get("model") else []
             elif style == "native":
                 found = _ids_native(data)
+                if found:
+                    loaded = _loaded_native(data)
             else:
                 found = _ids_openai(data)
             answered = True
@@ -155,6 +171,19 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                           "note": f"{len(found)} model(s)" if found else "answered but listed no models"})
             if found:
                 models = found
+                # a plain OpenAI list may hide models that are downloaded but not loaded; ask the native list too
+                if style == "openai" and not token and loaded is None and kind == "openai":
+                    try:
+                        rn = await client.get(f"{origin}/api/v0/models", headers=headers)
+                        rn.raise_for_status()
+                        dn = rn.json()
+                        more = _ids_native(dn)
+                        if more:
+                            models = more + [m for m in found if m not in more]
+                            loaded = _loaded_native(dn)
+                            tried.append({"url": f"{origin}/api/v0/models", "status": 200, "note": f"{len(more)} model(s), {len(loaded or [])} loaded"})
+                    except Exception:
+                        pass
                 break
         except Exception as exc:
             code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
@@ -165,7 +194,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 first_error = note
     latency = int((time.perf_counter() - started) * 1000)
     if models:
-        return {"ok": True, "state": "online", "models": models, "latency_ms": latency, "error": None, "tried": tried}
+        return {"ok": True, "state": "online", "models": models, "loaded": loaded, "latency_ms": latency, "error": None, "tried": tried}
     if answered:
         err = "the server is up but reports zero models. " + (
             LMSTUDIO_HINT if kind != "qengine" else "Load a model in qengine first.")
@@ -292,6 +321,7 @@ class DeviceRegistry:
         full = self.get(device["id"]) or {}
         res = await probe_endpoint(client, device["url"], device["kind"], full.get("token"), full.get("workspace"))
         out["tried"] = res["tried"]
+        out["loaded"] = res.get("loaded")
         allowed = set(device.get("only") or [])
         if allowed:
             out["models_all"] = list(res["models"])

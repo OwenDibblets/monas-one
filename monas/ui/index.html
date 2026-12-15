@@ -126,6 +126,10 @@
   .mrow .mv { font: 400 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .mrow:hover, .mrow:focus-visible { background: color-mix(in srgb, var(--text) 8%, transparent); outline: 0; }
   .mrow.bad { color: var(--bad); }
+  .mchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
+  .mchip { font: 400 12px var(--mono); letter-spacing: .04em; padding: 3px 8px; border: 1px solid var(--line); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mchip.on { color: var(--text); border-color: var(--good); background: var(--good-bg, transparent); }
+  .mnote { font: 400 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); align-self: center; margin-left: var(--s2); }
   .item .s .up { color: var(--text); }
   .dot { width: 8px; height: 8px; flex: none; border: 1px solid var(--muted); }
   .dot.on { background: var(--text); border-color: var(--text); }
@@ -203,8 +207,8 @@
   .msg.arrive { animation: arrive .38s var(--ease) both; }
   @keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   .msg pre { background: var(--bg); border: 1px solid var(--line); padding: var(--s3) var(--s4); overflow: auto; margin: var(--s3) 0; white-space: pre; font: 400 13px/1.55 var(--mono); letter-spacing: .04em; touch-action: pan-x pan-y pinch-zoom; }
-  .msg.assistant.live .body::after { content: ""; display: inline-block; width: 2px; height: 1.05em; background: var(--text); margin-left: 3px; vertical-align: text-bottom; animation: blink 1s steps(2, jump-none) infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
+  .msg.assistant.live .body::after { content: ""; display: inline-block; width: 2px; height: 1.05em; background: var(--text); margin-left: 3px; vertical-align: text-bottom; animation: blink 1.2s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .15; } }
   details.think { margin: 0 0 var(--s3); color: var(--muted); font-size: 14px; }
   details.think > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: var(--s2); }
   details.think > summary::-webkit-details-marker { display: none; }
@@ -218,9 +222,9 @@
   #composerwrap { flex: none; padding: var(--s2) max(var(--s4), var(--safe-r)) calc(88px + var(--safe-b)) max(var(--s4), var(--safe-l)); background: var(--bg); }
   .composer { position: relative; background: var(--bg); border: 1px solid var(--line); padding: 6px 6px 4px; transition: border-color .2s; overflow: hidden; }
   .composer:hover, .composer:focus-within { border-color: var(--text); }
-  .composer::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--text); transform: scaleX(0); transform-origin: left; opacity: 0; }
-  #composerwrap.busy .composer::after { opacity: 1; animation: sweep 1.6s var(--ease) infinite; }
-  @keyframes sweep { 0% { transform: scaleX(0); transform-origin: left; } 50% { transform: scaleX(1); transform-origin: left; } 51% { transform-origin: right; } 100% { transform: scaleX(0); transform-origin: right; } }
+  .composer::after { content: ""; position: absolute; left: 0; bottom: 0; width: 34%; height: 2px; background: var(--text); transform: translate3d(-100%, 0, 0); opacity: 0; transition: opacity .35s linear; will-change: transform, opacity; animation: sweep 1.8s linear infinite paused; }
+  #composerwrap.busy .composer::after { opacity: 1; animation-play-state: running; }
+  @keyframes sweep { from { transform: translate3d(-100%, 0, 0); } to { transform: translate3d(294%, 0, 0); } }
   #bar { display: flex; align-items: flex-end; gap: var(--s1); }
   #bar textarea { flex: 1; resize: none; min-height: var(--tap); font-size: 16px; max-height: 160px; border: 0; background: none; padding: 9px 8px 9px 10px; }
   #bar textarea:focus, #bar textarea:focus-visible { outline: 0; }
@@ -241,6 +245,8 @@
   .chip select { background: none; border: 0; padding: 0 14px 0 0; height: 100%; font: 400 12px var(--mono); letter-spacing: .04em; text-transform: none; color: inherit; max-width: 40vw; appearance: none; -webkit-appearance: none; cursor: pointer; text-overflow: ellipsis; }
   label.chip::after { content: ""; position: absolute; right: 12px; top: 50%; margin-top: -4px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); pointer-events: none; }
   .chip select:focus { outline: 0; }
+  .chipval { display: none; }
+  @media (min-width: 820px) { .chip select { max-width: 230px; } } label.chip::after { pointer-events: none; }
   .chip select option { font: 400 14px var(--mono); letter-spacing: .04em; }
   .chip:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }
 
@@ -316,8 +322,9 @@
   .tmeta .m { font-size: 12px; }
   .working { display: flex; align-items: center; gap: var(--s3); color: var(--muted); font-size: 14px; }
   .working i { position: relative; width: 40px; height: 2px; background: var(--line); overflow: hidden; }
-  .working i::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--text); animation: slide 1.3s var(--ease) infinite; }
-  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+  .working i::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 40%; background: var(--text); transform: translate3d(-100%, 0, 0); will-change: transform; animation: slide 1.8s linear infinite; }
+  @keyframes slide { from { transform: translate3d(-100%, 0, 0); } to { transform: translate3d(250%, 0, 0); } }
+  @keyframes barpulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
   .tfoot { position: sticky; bottom: 0; z-index: 2; background: var(--bg); max-width: 720px; width: 100%; margin: 0 auto; padding: var(--s3) 0 calc(96px + var(--safe-b)); display: flex; flex-direction: column; gap: var(--s2); }
   .tstatus { display: flex; align-items: center; gap: var(--s2); padding: 0 2px; }
   .tstatus .ring { margin: 0 var(--s1) 0 0; width: 14px; height: 14px; }
@@ -369,7 +376,7 @@
   .mem-grid label { display: flex; flex-direction: column; gap: var(--s1); font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
   .mem-grid input { font-family: var(--mono); letter-spacing: .04em; text-transform: none; }
   .restart i { position: relative; flex: 1; max-width: 160px; height: 2px; background: var(--line); overflow: hidden; }
-  .restart i::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--text); animation: slide 1.2s var(--ease) infinite; }
+  .restart i::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 40%; background: var(--text); transform: translate3d(-100%, 0, 0); will-change: transform; animation: slide 1.8s linear infinite; }
 
   /* desktop: sidebar, thread, and a tasks rail beside the chat */
   @media (min-width: 820px) {
@@ -484,6 +491,39 @@
     label.chip::after { right: 14px; }
   }
 
+  /* phone: a calm, short type bar and no heading for Everything */
+  #title.bare { display: none; }
+  @media (max-width: 819px) {
+    header { height: calc(48px + var(--safe-t)); }
+    #title { font-size: 15px; font-weight: 600; color: var(--muted); letter-spacing: -.01em; }
+    #composerwrap { padding-top: var(--s1); }
+    .composer { padding: 0; }
+    #bar { align-items: center; gap: 0; padding: 4px 4px 0 4px; }
+    #bar textarea { min-height: 40px; padding: 10px 6px 10px 8px; line-height: 20px; }
+    #bar .round { width: 40px; height: 40px; }
+    #bar .round svg { width: 18px; height: 18px; }
+    #bar #send { margin-left: 2px; }
+    #chips { flex-wrap: nowrap; overflow: hidden; gap: 0; padding: 0 var(--s1); min-height: 30px; }
+    .chip { height: 30px; min-height: 30px; padding: 0 8px; gap: 6px; font-size: 11px; letter-spacing: .1em; max-width: none; flex: none; letter-spacing: .06em; }
+    .chip::before { width: 5px; height: 5px; }
+    .chip select, .chip select option { font-size: 16px; }
+    /* iOS zooms into any field under 16px: the real select stays 16px but invisible, a small label shows its value */
+    label.chip { position: relative; }
+    label.chip select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; }
+    .chipval { display: block; font: 400 11px var(--mono); letter-spacing: .02em; text-transform: none; padding-right: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    label.chip::after { right: 8px; margin-top: -3px; width: 4px; height: 4px; }
+    label.chip { flex: 1 1 56px; min-width: 56px; justify-content: flex-start; }
+    label.chip select { width: 100%; max-width: none; }
+    #localchip { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; line-height: 30px; }
+    #localchip::before { display: inline-block; vertical-align: 1px; margin-right: 6px; }
+    #thinkchip { flex: none; }
+    #localchip .lk { display: none; }
+    #chips .chip { position: relative; }
+    #chips .chip:not(label)::after { content: ""; position: absolute; inset: -2px 0; }
+    #toast { bottom: auto; top: calc(56px + var(--safe-t)); transform: translateX(-50%) translateY(-6px); font-size: 13px; padding: var(--s2) var(--s4); }
+    #toast.show { transform: translateX(-50%); }
+  }
+
 
 
   /* ---------- desktop shell: top bar with tabs, channels on the left, a status strip below ---------- */
@@ -537,9 +577,9 @@
   #side { animation: fadein var(--d4) var(--out) .06s both; }
   #statusbar { animation: fadein var(--d4) var(--out) .24s both; }
   #composerwrap { animation: step var(--d4) var(--out) .18s both; }
-  .nav.on::before { transform-origin: top; animation: grow var(--d3) var(--out) both; }
-  .ixrow { animation: step var(--d4) var(--out) backwards; }
-  .ixrow:nth-child(2) { animation-delay: 50ms; } .ixrow:nth-child(3) { animation-delay: 100ms; } .ixrow:nth-child(4) { animation-delay: 150ms; } .ixrow:nth-child(n+5) { animation-delay: 200ms; }
+  #side.fresh .nav.on::before { transform-origin: top; animation: grow var(--d3) var(--out) both; }
+  #side.fresh .ixrow { animation: step var(--d4) var(--out) backwards; }
+  #side.fresh .ixrow:nth-child(2) { animation-delay: 50ms; } .ixrow:nth-child(3) { animation-delay: 100ms; } .ixrow:nth-child(4) { animation-delay: 150ms; } .ixrow:nth-child(n+5) { animation-delay: 200ms; }
   #sidechans .nav:nth-child(2) { animation-delay: 50ms; } #sidechans .nav:nth-child(3) { animation-delay: 100ms; } #sidechans .nav:nth-child(4) { animation-delay: 150ms; } #sidechans .nav:nth-child(n+5) { animation-delay: 200ms; }
   .msg.user.arrive { animation: from-right var(--d3) var(--out) both; }
   .msg.assistant.arrive { animation: fadein var(--d3) var(--out) both, rise var(--d3) var(--out) both; }
@@ -584,7 +624,7 @@
 
   /* entrances: a screen's contents step in one after another. Only while the screen has just opened, so a refresh never replays them. */
   @keyframes step { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup) > *, .view.enter :is(.tcard, .card, .item, .es) { animation: step .5s var(--ease) both; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup) > :not(.msg), .view.enter :is(.tcard, .card, .item, .es) { animation: step .5s var(--ease) both; }
   .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(2), .view.enter :is(.tcard, .card, .item):nth-child(2) { animation-delay: 50ms; }
   .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(3), .view.enter :is(.tcard, .card, .item):nth-child(3) { animation-delay: 100ms; }
   .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(4), .view.enter :is(.tcard, .card, .item):nth-child(4) { animation-delay: 150ms; }
@@ -606,9 +646,10 @@
   .welcome.out .wl { opacity: 0; transform: translateY(-6px); }
   .welcome .w { display: inline-block; animation: step .55s var(--ease) both; animation-delay: calc(var(--i, 0) * 70ms + 120ms); }
   .welcome p { margin: 0; animation: step .6s var(--ease) .45s both; }
+  .welcome .wl.rot :is(.w, p) { animation: none; }
   .btn:active, .nav:active, #tabs button:active { transform: scale(.97); }
   #tabs button, .btn { transition-property: background, color, border-color, transform; }
-  #dock { animation: dockin .55s var(--ease) .1s both; }
+  body.fresh #dock { animation: dockin .55s var(--ease) .1s both; }   /* load only: the dock hides while typing and must not replay this when it returns */
   @keyframes dockin { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 
   /* reactions: bar + badge on a message (attachReactions) */
@@ -635,8 +676,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-    #composerwrap.busy .composer::after { transform: none; }
-    .working i::after, .restart i::after { animation: slide 1.3s var(--ease) infinite !important; }
+    /* loading bars stay alive, calm: the segment fills the track and breathes */
+    #composerwrap.busy .composer::after { width: 100%; transform: none; animation: barpulse 2s ease-in-out infinite !important; }
+    .working i::after, .restart i::after { width: 100%; transform: none; animation: barpulse 2s ease-in-out infinite !important; }
     .view.on, .welcome .w { animation: fadein var(--d2) linear both !important; }
   }
 </style>
@@ -676,7 +718,7 @@
           <button class="round" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
         <div id="chips">
-          <label class="chip" title="Model"><select id="modelpick" aria-label="Model"></select></label>
+          <label class="chip" title="Model"><select id="modelpick" aria-label="Model"></select><span class="chipval" id="modelval"></span></label>
           <button class="chip" id="localchip" title="Never use a cloud model for this message">local only</button>
           <button class="chip on" id="thinkchip" title="Let the model think first">thinking</button>
         </div>
@@ -889,6 +931,15 @@ const el = (tag, attrs = {}, ...kids) => {
   return e;
 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/* calm re-rendering: a box is only rebuilt when what it shows has changed, so polls never recreate (and replay) what is already on screen */
+const swap = (box, sig, build) => { if (box._sig === sig) return false; box._sig = sig; box.replaceChildren(...build()); return true; };
+/* every looping animation shares one clock, so a bar that is rebuilt picks up where it was instead of snapping back to the start */
+const LOOPS = new Set(['slide', 'barpulse', 'pulse', 'breathe', 'sweep', 'blink']);
+let loopRaf = 0;
+const syncLoops = () => { if (loopRaf) return; loopRaf = requestAnimationFrame(() => { loopRaf = 0; try { document.getAnimations().forEach(a => { if (LOOPS.has(a.animationName) && a.startTime !== 0 && a.playState === 'running') a.startTime = 0; }); } catch (_) {} }); };
+new MutationObserver(syncLoops).observe(document.documentElement, { childList: true, subtree: true });
+const nearEnd = (n, px = 90) => n.scrollHeight - n.scrollTop - n.clientHeight < px;
+const jumpEnd = (n) => n.scrollTo({ top: n.scrollHeight, behavior: 'instant' });   // #log has smooth scrolling, which restarts on every token
 let toastTimer = null;
 const toast = (m, ms = 2800) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); };
 const api = async (path, opts) => {
@@ -949,7 +1000,7 @@ function showView(name, dir) {
     v.classList.add(dir === 'next' ? 'from-r' : 'from-l');
     setTimeout(() => v.classList.remove('from-r', 'from-l'), 320);
   }
-  if (was !== name) { const v = $('#' + name); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(v._enter); v._enter = setTimeout(() => v.classList.remove('enter'), 1200); }
+  if (was !== name) { const v = $('#' + name); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(v._enter); v._enter = setTimeout(() => v.classList.remove('enter'), 900); }
   document.querySelectorAll('#tabs button, #topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   $('#compbtn').classList.toggle('on', name === 'computers'); document.querySelectorAll('#topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   document.body.classList.remove('drawer');
@@ -965,12 +1016,11 @@ function placeTop() {
   l.style.width = (b.offsetWidth - 36) + 'px'; l.style.transform = `translateX(${b.offsetLeft + 18}px)`; l.style.opacity = 1;
 }
 function renderStatus() {
-  const rows = devices.map(d => el('span', { class: d.state === 'online' ? '' : 'off', title: d.state === 'online' ? 'online' : 'offline' }, el('b', { class: d.state === 'online' ? 'on' : '' }), d.name));
-  $('#sbdev').replaceChildren(...rows);
+  swap($('#sbdev'), devices.map(d => d.name + d.state).join('|'), () => devices.map(d => el('span', { class: d.state === 'online' ? '' : 'off', title: d.state === 'online' ? 'online' : 'offline' }, el('b', { class: d.state === 'online' ? 'on' : '' }), d.name)));
 }
 function topCount() {
   const n = tasks.filter(needsYou).length, t = $('#tncount');
-  const was = t.textContent; t.hidden = !n; t.textContent = String(n || '');
+  const was = t.textContent; t.hidden = !n; if (was !== String(n || '')) t.textContent = String(n || '');
   if (n && was && was !== String(n)) { t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
 }
 topBtns().forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
@@ -996,11 +1046,15 @@ $('#scrim').addEventListener('click', () => document.body.classList.remove('draw
 function updateTitle() {
   const v = activeView();
   const inner = v !== 'chat' ? [v[0].toUpperCase() + v.slice(1)] : channel ? [el('i', {}, '# '), channel] : ['Everything'];
-  $('#title').replaceChildren(el('span', { class: 'tn' }, ...inner), v === 'chat' && channel && chanObj()?.memory ? el('span', { class: 'memlab' }, 'Memory on') : '');
+  const bare = v === 'chat' && !channel; // Everything: no heading at all
+  $('#title').classList.toggle('bare', bare);
+  $('#title').replaceChildren(...(bare ? [] : [el('span', { class: 'tn' }, ...inner), v === 'chat' && channel && chanObj()?.memory ? el('span', { class: 'memlab' }, 'Memory on') : '']));
 }
+let drawerWas = false;
 new MutationObserver(() => {
-  const d = $('#drawer');
-  if (document.body.classList.contains('drawer')) { d.classList.add('enter'); clearTimeout(d._enter); d._enter = setTimeout(() => d.classList.remove('enter'), 1000); }
+  const d = $('#drawer'), now = document.body.classList.contains('drawer');
+  if (now && !drawerWas) { d.classList.add('enter'); clearTimeout(d._enter); d._enter = setTimeout(() => d.classList.remove('enter'), 900); }   // only when it opens, not on every other body class change
+  drawerWas = now;
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 const activeView = () => VIEWS.find(v => $('#' + v).classList.contains('on'));
 
@@ -1051,7 +1105,9 @@ function renderDrawer() {
   }));
   renderSide();
 }
-const modelOptions = (selected, blank) => [el('option', { value: '' }, blank), ...modelIds.map(id => { const o = el('option', { value: id }, id); if (id === selected) o.selected = true; return o; })];
+const loadedIds = () => new Set(devices.flatMap(d => d.loaded || []));
+const hasLoadInfo = () => devices.some(d => Array.isArray(d.loaded));
+const modelOptions = (selected, blank) => [el('option', { value: '' }, blank), ...modelIds.map(id => { const o = el('option', { value: id }, id + (hasLoadInfo() && devices.some(d => (d.models || []).includes(id)) ? (loadedIds().has(id) ? '  ·  loaded' : '  ·  loads when used') : '')); if (id === selected) o.selected = true; return o; })];
 async function saveChannel(name, local_only, model, memory = false) {
   try { await api(`/api/hub/channels/${encodeURIComponent(name)}`, { method: 'PUT', body: { local_only: !!local_only || !!memory, model: model || null, memory: !!memory } }); await loadHubData(); }
   catch (e) { toast(e.message); }
@@ -1081,22 +1137,25 @@ function renderSide() {
   const view = activeView(); topCount(); renderStatus(); if (view === 'chat' && !thread().length && hubLoaded) renderThread();
   const navItem = (key, label, on, go, extra) => el('div', { class: `nav ${on ? 'on' : ''}`, onclick: go }, icon(key), label, extra || '');
   const needs = tasks.filter(needsYou).length;
-  $('#nav').replaceChildren(
+  swap($('#nav'), [view, channel, needs].join('|'), () => [
     navItem('chat', 'Everything', view === 'chat' && !channel, () => { setChannel(''); showView('chat'); }),
     navItem('tasks', 'Tasks', view === 'tasks', () => showView('tasks'), needs ? el('span', { class: 'tag lock' }, String(needs)) : ''),
-    navItem('computers', 'Computers', view === 'computers', () => showView('computers')));
+    navItem('computers', 'Computers', view === 'computers', () => showView('computers'))]);
   const pad = (n) => String(n).padStart(2, '0');
   const ixrow = (num, label, on, go, tag, title) => el('div', { class: `ixrow ${on ? 'on' : ''} ${tag && !tag.classList.contains('lc') ? 'hastag' : ''}`, role: 'button', tabindex: '0', title: title || label, 'aria-current': on ? 'true' : null, onclick: go, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } } },
     el('span', { class: 'ixl' }, label), tag || '');
   let ixn = 0;
-  const chanRows = hub.channels.map(c => ixrow(pad(++ixn), c.name, view === 'chat' && channel === c.name, () => { setChannel(c.name); showView('chat'); }, c.local_only ? el('span', { class: 'tag safe lc' }, 'local') : ''));
   const openTasks = tasks.filter(t => t.status !== 'done' && t.status !== 'failed').slice(0, 8);
+  const sideSig = JSON.stringify([view, channel, openTaskId, hub.channels.map(c => [c.name, c.local_only]), openTasks.map(t => [t.id, t.title, t.status, needsYou(t)])]);
+  if ($('#sidechans')._sig !== sideSig) {
+  const chanRows = hub.channels.map(c => ixrow(pad(++ixn), c.name, view === 'chat' && channel === c.name, () => { setChannel(c.name); showView('chat'); }, c.local_only ? el('span', { class: 'tag safe lc' }, 'local') : ''));
   const taskRows = openTasks.map(t => ixrow(pad(++ixn), t.title, view === 'tasks' && openTaskId === t.id, () => { showView('tasks'); openTask(t.id); }, (t.status === 'awaiting_approval' || t.status === 'suggested' || needsYou(t)) ? el('span', { class: 'tag safe' }, 'needs you') : ''));
-  $('#sidechans').replaceChildren(
+  swap($('#sidechans'), sideSig, () => [
     ixrow('00', 'Everything', view === 'chat' && !channel, () => { setChannel(''); showView('chat'); }),
     ...(chanRows.length ? chanRows : [el('div', { class: 'ixempty' }, 'No channels yet.')]),
-    ...(taskRows.length ? [el('div', { class: 'ixhead' }, 'Tasks'), ...taskRows] : []));
-  $('#sidefoot').replaceChildren(navItem('settings', 'Settings', view === 'settings', () => showView('settings')));
+    ...(taskRows.length ? [el('div', { class: 'ixhead' }, 'Tasks'), ...taskRows] : [])]);
+  }
+  swap($('#sidefoot'), view, () => [navItem('settings', 'Settings', view === 'settings', () => showView('settings'))]);
 }
 
 /* ---------- chat ---------- */
@@ -1114,15 +1173,16 @@ function renderChips() {
   const ch = chanObj();
   modelChoice = store.get('monas.model', '');
   const auto = ch?.model ? `auto · ${ch.model}` : 'auto';
-  $('#modelpick').replaceChildren(...modelOptions(modelChoice, auto));
+  $('#modelpick').replaceChildren(...modelOptions(modelChoice, auto)); syncModelVal();
   const lc = $('#localchip');
   const locked = !!ch?.local_only || !!ch?.memory;
   lc.classList.toggle('on', effectiveLocal());
-  lc.textContent = locked ? 'local only · channel' : 'local only';
+  lc.replaceChildren('local only', locked ? el('span', { class: 'lk' }, ' · channel') : '');
   lc.disabled = locked;
   $('#thinkchip').classList.toggle('on', thinking);
 }
-$('#modelpick').addEventListener('change', e => { modelChoice = e.target.value; store.set('monas.model', modelChoice); });
+$('#modelpick').addEventListener('change', e => { modelChoice = e.target.value; store.set('monas.model', modelChoice); syncModelVal(); });
+function syncModelVal() { const o = $('#modelpick').selectedOptions[0]; $('#modelval').textContent = o ? o.textContent.split('  ·  ')[0] : ''; }
 $('#localchip').addEventListener('click', () => { localOnly = !localOnly; store.set('monas.local', localOnly ? '1' : '0'); renderChips(); });
 $('#thinkchip').addEventListener('click', () => { thinking = !thinking; store.set('monas.think', thinking ? '1' : '0'); renderChips(); });
 
@@ -1152,12 +1212,26 @@ function receipt(wrap, m) {
   if (!m.sent && !m.seen) return;
   wrap.insertBefore(el('div', { class: 'rcpt' }, ...receiptText(m)), wrap.querySelector('.rx-row'));
 }
+/* updates a message in place: the text node, the thinking block and the stats line are reused, so a streamed token touches one text node, not the whole message */
 function paint(wrap, body, m) {
-  wrap.querySelector('details.think')?.remove();
-  if (m.reasoning) wrap.insertBefore(el('details', { class: 'think' }, el('summary', {}, 'how it thought'), el('pre', {}, m.reasoning)), body);
-  body.replaceChildren(renderBody(m.content || ''));
-  wrap.querySelector('.stats')?.remove();
-  if (m.timings) { const st = fmtT({ ...m.timings, gen_tps: null }); if (st) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); }
+  let th = wrap.querySelector('details.think');
+  if (m.reasoning) {
+    if (!th) wrap.insertBefore(el('details', { class: 'think' }, el('summary', {}, 'how it thought'), el('pre', {}, m.reasoning)), body);
+    else { const pre = th.querySelector('pre'); if (pre.textContent !== m.reasoning) pre.textContent = m.reasoning; }
+  } else th?.remove();
+  const text = m.content || '';
+  body.querySelector(':scope > .err')?.remove();
+  if (body._txt !== text) {
+    body._txt = text;
+    const first = body.firstChild;
+    if (text.includes('```')) body.replaceChildren(renderBody(text));
+    else if (first && first.nodeType === 3 && !first.nextSibling) first.data = text;
+    else body.replaceChildren(text ? document.createTextNode(text) : '');
+  }
+  const st = m.timings && !m.timings.estimated ? fmtT({ ...m.timings, gen_tps: null }) : '';   // no ticking estimate mid-stream: it only made the line under the reply jump
+  let sl = wrap.querySelector('.stats');
+  if (st) { if (!sl) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); else if (sl.textContent !== st) sl.textContent = st; }
+  else sl?.remove();
   if (m.error) body.append(el('div', { class: 'err' }, `That didn't go through: ${m.error}`));
 }
 /* reactions: tap a message for a small bar (up / down / flag); stored as m.react */
@@ -1250,7 +1324,8 @@ function welcomeNode() {
     need ? tile(need.title.length > 44 ? need.title.slice(0, 43) + '…' : need.title, 'Needs you', () => { showView('tasks'); openTask(need.id); }, 0, 'lead') : tile('Start a task', 'New', () => { showView('tasks'); }, 0, 'lead'),
     mem ? tile('Ask your memory', '#' + mem.name, () => { setChannel(mem.name); $('#input').focus(); }, 1) : tile('Just ask', 'Chat', () => $('#input').focus(), 1));
   const wrap = el('div', { class: 'welcome dyn' }, welcomeMark(), wl, tiles); wrap.dataset.need = need ? need.id : '';
-  const show = () => {
+  const show = (rot) => {
+    wl.classList.toggle('rot', !!rot);
     const L = welcomeLines(), [t, sub] = L[n++ % L.length];
     const words = t.split(' ');
     const now = new Date(), when = now.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -1264,10 +1339,10 @@ function welcomeNode() {
   welcomeTimer = setInterval(() => {
     if (!wrap.isConnected) { clearInterval(welcomeTimer); return; }
     if (document.hidden || document.body.classList.contains('typing')) return;
-    if (reduceMotion.matches) { show(); return; }
+    if (reduceMotion.matches) { show(true); return; }
     wrap.classList.add('out');
-    setTimeout(() => { show(); wrap.classList.remove('out'); }, 300);
-  }, 6500);
+    setTimeout(() => { if (wrap.isConnected) show(true); wrap.classList.remove('out'); }, 320);
+  }, 9000);
   return wrap;
 }
 function renderThread(arrive = 0) {
@@ -1282,9 +1357,14 @@ function renderThread(arrive = 0) {
       ch?.memory ? 'Memory on. Stays on your computers.' : ch?.local_only ? 'Local only.' : 'Say something.'));
     return;
   }
-  box.replaceChildren(...msgs.map(msgNode));
-  [...box.children].slice(-arrive).forEach(n => n.classList.add('arrive'));
-  $('#log').scrollTop = $('#log').scrollHeight;
+  const log = $('#log'), have = box.querySelectorAll(':scope > .msg').length;
+  if (arrive && have && have === msgs.length - arrive && box.children.length === have) {   // a new message: add it, leave every other one untouched
+    msgs.slice(have).forEach(m => { const n = msgNode(m); n.classList.add('arrive'); box.append(n); });
+  } else {
+    box.replaceChildren(...msgs.map(msgNode));
+    [...box.children].slice(-arrive).forEach(n => n.classList.add('arrive'));
+  }
+  jumpEnd(log);
 }
 async function send() {
   const text = $('#input').value.trim();
@@ -1312,6 +1392,9 @@ async function send() {
     if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     const t0 = performance.now(); let tFirst = null, pieces = 0;
+    const log = $('#log'); let raf = 0;
+    const flush = () => { raf = 0; const stick = nearEnd(log); paint(wrap, body, reply.timings ? reply : { ...reply, timings: reply.live }); if (stick) jumpEnd(log); };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(flush); };
     for (;;) {
       const { done, value } = await reader.read(); if (done) break;
       buf += dec.decode(value, { stream: true });
@@ -1334,15 +1417,15 @@ async function send() {
             reply.live = { gen_tps: pieces / Math.max((performance.now() - tFirst) / 1000, 0.001), ttft_ms: tFirst - t0, completion_tokens: pieces, estimated: true };
           }
         } catch (_) {}
-        paint(wrap, body, reply.timings ? reply : { ...reply, timings: reply.live });
-        $('#log').scrollTop = $('#log').scrollHeight;
+        queue();
       }
     }
+    cancelAnimationFrame(raf); raf = 0;
     const tps = reply.timings?.gen_tps ?? reply.live?.gen_tps;
     if (tps) umsg.tps = Math.round(tps * 10) / 10;
     if (pieces) umsg.seen = true;
     delete reply.live;
-    paint(wrap, body, reply);
+    { const stick = nearEnd(log); paint(wrap, body, reply); if (stick) jumpEnd(log); }
     if (uwrap) receipt(uwrap, umsg);
   } catch (e) { reply.error = e.message; paint(wrap, body, reply); }
   wrap.classList.remove('live'); $('#composerwrap').classList.remove('busy');
@@ -1403,19 +1486,22 @@ function taskCard(t, goTasks) {
 const GROUPS = [['needs you', needsYou, true], ['running', t => t.status === 'running', true], ['suggested', t => t.status === 'suggested', true], ['failed', t => t.status === 'failed', true], ['done', t => t.status === 'done', false]];
 const groupOpen = {};
 function taskGroups(box, goTasks) {
-  if (tasksState === 'Loading') { box.replaceChildren(loadingBlock('Loading tasks', 3)); return; }
-  if (tasksState === 'error') { box.replaceChildren(errState("Couldn't load tasks", tasksErr, loadTasks)); return; }
+  if (tasksState === 'loading') { swap(box, 'loading', () => [loadingBlock('Loading tasks', 3)]); return; }
+  if (tasksState === 'error') { swap(box, 'error' + tasksErr, () => [errState("Couldn't load tasks", tasksErr, loadTasks)]); return; }
+  const onId = activeView() === 'tasks' ? openTaskId : null;
+  const sig = JSON.stringify([tasksState, !!goTasks, onId, tasks, tasks.map(t => ago(t.updated)), box.id]);
+  if (box._sig === sig) return;
   const parts = GROUPS.map(([label, test, open]) => {
     const rows = tasks.filter(test).sort((a, b) => (b.status === 'awaiting_approval') - (a.status === 'awaiting_approval') || b.updated - a.updated); if (!rows.length) return null;
     const d = el('details', { class: 'group' }, el('summary', {}, label, el('span', { class: 'n' }, String(rows.length))), el('div', { class: 'cards' }, ...rows.map(t => taskCard(t, goTasks))));
-    d.open = groupOpen[label] ?? open; d.addEventListener('toggle', () => { groupOpen[label] = d.open; }); return d;
+    d.open = groupOpen[label] ?? open; d.addEventListener('toggle', () => { const was = groupOpen[label] ?? open; groupOpen[label] = d.open; if (was === d.open) return; const other = $(box.id === 'raillist' ? '#tlistbody' : '#raillist'); if (other) other._sig = null; }); return d;
   }).filter(Boolean);
   if (tasksState === 'stale') parts.unshift(el('div', { class: 'inline' }, "Couldn't refresh. Showing the last list.", el('button', { class: 'flip go', type: 'button', onclick: loadTasks }, 'Retry')));
-  box.replaceChildren(...(parts.length ? parts : [emptyState('tasks', 'No tasks yet', 'Write one above. monas runs it on one of your computers and holds the result for you to look over.', '', box.id === 'raillist' ? 'left' : '')]));
+  swap(box, sig, () => parts.length ? parts : [emptyState('tasks', 'No tasks yet', 'Write one above. monas runs it on one of your computers and holds the result for you to look over.', '', box.id === 'raillist' ? 'left' : '')]);
 }
 function renderTasks() {
   taskGroups($('#tlistbody'), false); taskGroups($('#raillist'), true); renderSide();
-  const n = tasks.filter(needsYou).length; $('#tabbadge').textContent = n ? String(n) : ''; placeLine();
+  const n = tasks.filter(needsYou).length; { const tb = $('#tabbadge'), v = n ? String(n) : ''; if (tb.textContent !== v) tb.textContent = v; } placeLine();
 }
 async function loadTasks() {
   clearTimeout(tasksTimer); tasksTimer = null;
@@ -1433,7 +1519,11 @@ async function openTask(id) {
 function closeTaskDetail() { openTaskId = null; $('#tasks').classList.remove('open'); renderTasks(); }
 function renderDetail(t) {
   const box = $('#tdetail');
-  if (!t) { $('#tasks').classList.remove('open'); box.replaceChildren(emptyState('quiet', 'Pick a task', '', '', '')); box.firstChild.style.margin = 'auto'; return; }
+  if (!t) { $('#tasks').classList.remove('open'); swap(box, 'none', () => { const e = emptyState('quiet', 'Pick a task', '', '', ''); e.style.margin = 'auto'; return [e]; }); return; }
+  const sig = JSON.stringify(t) + ago(t.updated);
+  if (box._sig === sig) return;   // a poll that found nothing new leaves the screen, and the working bar, alone
+  const oldIn = box.querySelector('.treply input'), keep = oldIn && box._tid === t.id ? { v: oldIn.value, focus: document.activeElement === oldIn, a: oldIn.selectionStart, b: oldIn.selectionEnd } : null;
+  box._tid = t.id;
   const msgs = (t.messages || []).map(m => {
     const n = msgNode({ role: m.role, content: m.content, reasoning: m.reasoning }, { react: false });
     if (m.device) n.append(el('div', { class: 'stats muted' }, `via ${m.device}`));
@@ -1449,7 +1539,7 @@ function renderDetail(t) {
   const act = t.status === 'done' ? el('button', { class: 'btn small', onclick: () => setTaskStatus(t, 'ready') }, 'Reopen')
     : t.status === 'ready' ? el('button', { class: 'btn small', onclick: () => setTaskStatus(t, 'done') }, 'Mark as done') : '';
   const arrow = document.createElementNS(SVGNS, 'svg'); arrow.setAttribute('viewBox', '0 0 24 24'); arrow.innerHTML = '<path d="M12 19V5M5 12l7-7 7 7"/>';
-  box.replaceChildren(
+  swap(box, sig, () => [
     el('div', { class: 'tbody' },
       el('button', { class: 'flip tback', onclick: closeTaskDetail }, '‹ Tasks'),
       el('h2', {}, t.title),
@@ -1463,7 +1553,8 @@ function renderDetail(t) {
           if (!await askConfirm('Remove this task?', 'It is deleted from the hub and cannot be brought back.', 'Remove')) return;
           try { await api(`/api/tasks/${t.id}`, { method: 'DELETE' }); openTaskId = null; loadTasks(); } catch (e) { toast(e.message); }
         } }, 'Remove'), act),
-      el('div', { class: 'treply' }, reply, el('button', { class: 'round', 'aria-label': 'Send reply', onclick: send }, arrow))));
+      el('div', { class: 'treply' }, reply, el('button', { class: 'round', 'aria-label': 'Send reply', onclick: send }, arrow)))]);
+  if (keep && !running) { reply.value = keep.v; if (keep.focus) { reply.focus({ preventScroll: true }); try { reply.setSelectionRange(keep.a, keep.b); } catch (_) {} } }   // a rebuild never eats what you were typing
 }
 async function addTask(input, goTasks) {
   const prompt = input.value.trim(); if (!prompt) return;
@@ -1532,34 +1623,47 @@ function moreMenu(d, res) {
   wrap.append(btn, el('div', { class: 'mpanel', role: 'menu' }, ...items));
   return wrap;
 }
+/* every model the computer has, loaded ones marked; the rest load when first used */
+function modelChips(d) {
+  const all = d.state === 'online' ? (d.models || []) : [];
+  if (!all.length) return '';
+  const known = Array.isArray(d.loaded), on = new Set(d.loaded || []);
+  const sorted = known ? [...all].sort((a, b) => (on.has(b) ? 1 : 0) - (on.has(a) ? 1 : 0)) : all;
+  return el('div', { class: 'mchips' }, ...sorted.map(m => el('span', { class: `mchip ${known && on.has(m) ? 'on' : ''}`, title: known ? (on.has(m) ? 'Loaded now' : 'Loads when first used') : '' }, m)),
+    known && on.size < all.length ? el('span', { class: 'mnote' }, 'Dim ones load when used') : '');
+}
 async function loadComputers() {
-  if (devState === 'Loading') { $('#dev-on').replaceChildren(loadingBlock('Loading computers')); $('#dev-off').replaceChildren(); }
+  if (devState === 'loading') { swap($('#dev-on'), 'loading', () => [loadingBlock('Loading computers')]); swap($('#dev-off'), 'loading', () => []); }
   await loadHubData();
   if (devState === 'error') {
-    $('#dev-on').replaceChildren(errState("Couldn't load computers", devErr, loadComputers));
-    ['#dev-off', '#routelist', '#found'].forEach(q => $(q).replaceChildren()); $('#n-on').textContent = $('#n-off').textContent = $('#n-found').textContent = '';
+    swap($('#dev-on'), 'err' + devErr, () => [errState("Couldn't load computers", devErr, loadComputers)]);
+    ['#dev-off', '#routelist', '#found'].forEach(q => swap($(q), 'err', () => [])); $('#n-on').textContent = $('#n-off').textContent = $('#n-found').textContent = '';
     return;
   }
+  const devSig = JSON.stringify([devices.map(({ latency_ms, last_seen, tried, ...r }) => r), hub.routes, devices.map(d => ago(d.last_seen))]);
+  if (moreOpen) return;   // a ⋯ menu is open: leave it alone until it closes
+  if ($('#dev-on')._sig === devSig && $('#found')._sig === devSig) return;   // nothing changed: no cards rebuilt, no test results or open menus lost
   const byId = Object.fromEntries(devices.map(d => [d.id, d]));
   const card = (d) => {
     const res = el('div', { style: 'flex-basis:100%' });
     const tbtn = el('button', { class: 'flip go', onclick: () => runTest(`/api/devices/${d.id}/test`, {}, res, tbtn) }, 'Test');
     const detail = d.state === 'online'
-      ? [el('span', { class: 'up' }, 'online'), ' · ', el('span', { class: 'm' }, (d.models || []).slice(0, 2).join(', ') || (d.kind === 'qengine' ? 'no model loaded' : 'no models reported')), el('span', { class: 'm' }, ` · ${d.latency_ms ?? 0} ms`)]
+      ? [el('span', { class: 'up' }, 'online'), ...((d.models || []).length ? [] : [' · ', el('span', { class: 'm' }, d.kind === 'qengine' ? 'no model loaded' : 'no models reported')]), el('span', { class: 'm' }, ` · ${d.latency_ms ?? 0} ms`)]
       : `offline · ${d.error || (d.last_seen ? 'last seen ' + ago(d.last_seen) : 'not seen yet')}`;
     return el('div', { class: 'item' },
       el('div', { class: 'grow' },
         el('div', { class: 't' }, el('span', { class: `dot ${d.state === 'online' ? 'on' : ''}` }), d.name, d.cloud ? el('span', { class: 'tag' }, 'cloud') : ''),
-        el('div', { class: 's' }, detail)),
+        el('div', { class: 's' }, detail),
+        modelChips(d)),
       el('div', { class: 'row', style: 'gap:var(--s2)' }, tbtn, moreMenu(d, res)),
       res);
   };
   const on = devices.filter(d => d.always_on), off = devices.filter(d => !d.always_on);
   $('#n-on').textContent = on.length || ''; $('#n-off').textContent = off.length || '';
-  $('#dev-on').replaceChildren(...(on.length ? on.map(card) : [emptyState('computers', 'Nothing linked yet', 'Start with the engine on this computer: kind qengine, at http://127.0.0.1:1240.', el('button', { class: 'btn small', onclick: () => { $('#addcomp').open = true; $('#dname').focus(); } }, 'Add a computer'))]));
-  $('#dev-off').replaceChildren(...(off.length ? off.map(card) : [el('div', { class: 'inline' }, 'Laptops and anything that sleeps go here.')]));
-  $('#rdev').replaceChildren(...devices.map(d => el('option', { value: d.id }, d.name)));
-  $('#routelist').replaceChildren(...(hub.routes.length ? hub.routes.map(r => el('div', { class: 'item' },
+  swap($('#dev-on'), devSig, () => (on.length ? on.map(card) : [emptyState('computers', 'Nothing linked yet', 'Start with the engine on this computer: kind qengine, at http://127.0.0.1:1240.', el('button', { class: 'btn small', onclick: () => { $('#addcomp').open = true; $('#dname').focus(); } }, 'Add a computer'))]));
+  swap($('#dev-off'), devSig, () => off.length ? off.map(card) : [el('div', { class: 'inline' }, 'Laptops and anything that sleeps go here.')]);
+  swap($('#rdev'), devSig, () => devices.map(d => el('option', { value: d.id }, d.name)));
+  swap($('#routelist'), devSig, () => (hub.routes.length ? hub.routes.map(r => el('div', { class: 'item' },
     el('div', { class: 'grow' }, el('div', { class: 't m' }, r.name), el('div', { class: 's' }, `${byId[r.device]?.name || r.device} · ${byId[r.device]?.state || 'offline'}${r.upstream_model ? ' · asks for ' : ''}`, r.upstream_model ? el('span', { class: 'm' }, r.upstream_model) : '')),
     el('button', { class: 'flip bad', onclick: async () => { await api(`/api/hub/routes/${encodeURIComponent(r.name)}?device=${encodeURIComponent(r.device)}`, { method: 'DELETE' }); loadComputers(); } }, 'Remove')))
     : [el('div', { class: 'inline' }, 'None. Every model above already works under its own name.')]));
@@ -1567,7 +1671,7 @@ async function loadComputers() {
   devices.forEach(d => (d.models || []).forEach(m => { (seenOn[m] ||= []).push(d); }));
   const ids = Object.keys(seenOn);
   $('#n-found').textContent = ids.length || '';
-  $('#found').replaceChildren(...(ids.length ? ids.map(m => el('div', { class: 'item' }, el('div', { class: 'grow' }, el('div', { class: 't m' }, m), el('div', { class: 's' }, seenOn[m].map(d => `${d.name} ${d.state}`).join(' · '))), el('button', { class: 'flip', onclick: () => { navigator.clipboard?.writeText(m); toast('Copied'); } }, 'Copy name'))) : [el('div', { class: 'inline' }, 'No models yet. Link a computer with one loaded and it shows up here.')]));
+  swap($('#found'), devSig, () => (ids.length ? ids.map(m => el('div', { class: 'item' }, el('div', { class: 'grow' }, el('div', { class: 't m' }, m), el('div', { class: 's' }, seenOn[m].map(d => `${d.name} ${d.state}`).join(' · '))), el('button', { class: 'flip', onclick: () => { navigator.clipboard?.writeText(m); toast('Copied'); } }, 'Copy name'))) : [el('div', { class: 'inline' }, 'No models yet. Link a computer with one loaded and it shows up here.')]));
 }
 
 /* ---------- cloud models ---------- */
@@ -1977,6 +2081,7 @@ addEventListener('online', retryHub);
 $('#netretry').addEventListener('click', retryHub);
 
 (async () => {
+  document.body.classList.add('fresh'); $('#side').classList.add('fresh'); setTimeout(() => { $('#side').classList.remove('fresh'); document.body.classList.remove('fresh'); }, 2400);   // the sidebar steps in once, at load
   document.body.classList.add('v-chat'); $('#chat').classList.add('enter'); setTimeout(() => $('#chat').classList.remove('enter'), 1200); updateTitle(); placeLine(); renderThread(); renderTasks(); fitViewport();
   await loadStatus(); await loadHubData(); renderThread(); loadTasks(); window.swipeHint?.();
   const first = location.hash.slice(1); if (VIEWS.includes(first) && first !== 'chat') showView(first);

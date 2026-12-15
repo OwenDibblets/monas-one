@@ -139,8 +139,7 @@ def test_lmstudio_native_fallback_skips_embeddings(tmp_path):
     assert d["state"] == "online" and d["models"] == ["qwen3-14b"]
     r = c.post("/api/devices/test", json={"url": "http://lms.ts:1234/v1", "kind": "lmstudio"}).json()
     assert r["ok"] and r["models"] == ["qwen3-14b"]
-    assert [t["url"] for t in r["tried"]][0] == "http://lms.ts:1234/v1/models"
-    assert any(t["url"].endswith("/api/v0/models") for t in r["tried"])
+    assert [t["url"] for t in r["tried"]][0] == "http://lms.ts:1234/api/v0/models"  # native first: it lists every downloaded model
 
 
 def test_url_without_scheme_and_trailing_slash(tmp_path):
@@ -248,3 +247,33 @@ def test_anthropic_workspace_header_is_sent_and_never_returned(tmp_path):
     assert good["ok"]
     d = c.post("/api/devices", json={"name": "Anthropic", "cloud": True, "workspace": "wrkspc_1", **body}).json()
     assert d["state"] == "online" and "token" not in d
+
+
+def all_models_handler(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if path == "/api/v0/models":
+        return httpx.Response(200, json={"data": [
+            {"id": "qwen3-14b", "state": "not-loaded", "type": "llm"},
+            {"id": "gemma-27b", "state": "loaded", "type": "llm"},
+            {"id": "nomic-embed", "state": "not-loaded", "type": "embeddings"}]})
+    if path == "/v1/models":
+        return httpx.Response(200, json={"data": [{"id": "gemma-27b"}]})  # only what is loaded
+    return httpx.Response(404)
+
+
+def test_models_not_loaded_still_listed_and_marked(tmp_path):
+    c = mk(tmp_path, all_models_handler)
+    for kind in ("lmstudio", "openai"):
+        r = c.post("/api/devices/test", json={"url": "http://pc.ts:1234/v1", "kind": kind}).json()
+        assert r["ok"] and set(r["models"]) == {"qwen3-14b", "gemma-27b"}, kind
+        assert r["loaded"] == ["gemma-27b"], kind
+    d = c.post("/api/devices", json={"name": "PC", "url": "http://pc.ts:1234", "kind": "lmstudio"}).json()
+    assert set(d["models"]) == {"qwen3-14b", "gemma-27b"} and d["loaded"] == ["gemma-27b"]
+
+
+def test_openai_server_without_native_list_still_works(tmp_path):
+    def h(request):
+        return httpx.Response(200, json={"data": [{"id": "a"}]}) if request.url.path == "/v1/models" else httpx.Response(404)
+    c = mk(tmp_path, h)
+    r = c.post("/api/devices/test", json={"url": "http://x.ts:9/v1", "kind": "openai"}).json()
+    assert r["ok"] and r["models"] == ["a"] and r["loaded"] is None
