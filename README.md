@@ -24,7 +24,7 @@ Install Tailscale and sign in, open the hub address in Safari, then Share > Add 
 
 The zip install is a one-time step; this version is the last zip you need. After that, updates install into the hub's private environment, so every device (Mac window, other Macs, iPhone) gets them at once.
 
-1. Create a GitHub repo for monas one (once) and enter it as `owner/repo` in Settings, Updates.
+1. Updates always come from `OwenDibblets/monas-one`; the source cannot be changed from the app or API.
 2. Build: `bash packaging/build_app.sh`. It writes `dist/monas_one-<version>-py3-none-any.whl` and `dist/SHA256SUMS`.
 3. On GitHub, create a release with a higher version and attach both files.
 4. In Settings, press Check, then Update. The wheel is only downloaded from github.com, its SHA-256 is verified, and it is installed with pip (no dependencies). Nothing updates by itself.
@@ -40,3 +40,7 @@ python -m monas client --url https://air.your-tailnet.ts.net
 ```
 
 Logs: `~/Library/Logs/monas.log`. Data: `~/.monas`. Stop the hub: `launchctl bootout gui/$(id -u)/dev.monas.hub`.
+
+## Memory notes (0.6.0)
+
+Under Channels, turn on Memory for a channel to give its models notes from your Mindcorpus before they answer. Set the lookup command with `PUT /api/hub/memory` (for example `["ssh","you@m5-pro","search-cmd"]`; no shell is used) and check it with `GET /api/hub/memory/test`. Memory channels are always local-only, and notes are never saved to tasks or logs. See API.md.

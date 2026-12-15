@@ -61,7 +61,7 @@ def main() -> None:
         url = args.url if args.url.startswith(("http://", "https://")) else f"https://{args.url}"
         open_window(url, Path(os.environ.get("MONAS_WINDOW_DIR", default_data_dir() / "window")))
         return
-    app = create_app(port=args.port)
+    app = create_app(port=args.port, health_watch=True)
     if args.cmd == "serve":
         uvicorn.run(app, host=args.host, port=args.port)
         return

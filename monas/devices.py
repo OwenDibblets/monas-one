@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .hub import write_private
+from .hub import is_cloud_url, write_private
 
 KINDS = ("qengine", "lmstudio", "openai")
 
@@ -208,7 +208,7 @@ class DeviceRegistry:
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("url must start with http:// or https://")
         device = {"id": uuid.uuid4().hex[:8], "name": name, "url": url, "kind": kind,
-                  "cloud": bool(cloud), "always_on": bool(always_on)}
+                  "cloud": bool(cloud) or is_cloud_url(url), "always_on": bool(always_on)}
         if token:
             device["token"] = str(token).strip()
         if workspace and str(workspace).strip():
@@ -223,7 +223,7 @@ class DeviceRegistry:
     def _public(device: dict) -> dict:
         """A device record that never carries its token."""
         out = {k: v for k, v in device.items() if k != "token"}
-        out["cloud"] = bool(device.get("cloud"))
+        out["cloud"] = bool(device.get("cloud")) or is_cloud_url(device.get("url"))  # known cloud hosts fail closed
         out["always_on"] = bool(device.get("always_on"))
         out["has_token"] = bool(device.get("token"))
         out["only"] = list(device.get("only") or [])

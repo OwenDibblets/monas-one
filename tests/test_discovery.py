@@ -28,7 +28,7 @@ def test_scan_shape_and_only_answering_ports():
 
 def test_scan_endpoint_marks_already_added(tmp_path):
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(handler))
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
     c.post("/api/devices", json={"name": "me", "url": "http://localhost:1234", "kind": "lmstudio"})
     found = {f["port"]: f for f in c.get("/api/devices/scan").json()["found"]}
     assert found[1234]["already_added"] is True
