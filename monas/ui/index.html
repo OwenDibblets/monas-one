@@ -33,10 +33,11 @@
     --kb: 0px; --tap: 44px;
     --pl: max(var(--s5), var(--safe-l)); --pr: max(var(--s5), var(--safe-r));
     --top: 56px;
+    --good: #1F7A45; --good-bg: #E6F4EC; --bad: #B3261E; --bad-bg: #FBE9E7;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: var(--black); --text: var(--white); --muted: var(--silver); --line: var(--graphite); color-scheme: dark; }
+    :root { --bg: var(--black); --text: var(--white); --muted: var(--silver); --line: var(--graphite); --good: #7FD6A0; --good-bg: rgba(127,214,160,.14); --bad: #FF9A92; --bad-bg: rgba(255,154,146,.14); color-scheme: dark; }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   *, *::before, *::after { border-radius: 0; }
@@ -112,6 +113,19 @@
   .item .t.m { font: 400 14px var(--mono); letter-spacing: .04em; }
   .item .s { color: var(--muted); font-size: 14px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item .s .m { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
+  /* computer row: one Test button + a ⋯ menu */
+  .more { position: relative; }
+  .mbtn { width: var(--tap); height: var(--tap); display: grid; place-items: center; border: 1px solid var(--line); background: none; color: var(--text); cursor: pointer; transition: border-color var(--d2) var(--out), background var(--d2) var(--out); }
+  .mbtn svg { width: 20px; height: 20px; fill: currentColor; }
+  .more.open .mbtn, .mbtn:hover { border-color: var(--text); }
+  .mpanel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 250px; background: var(--bg); border: 1px solid var(--text); display: none; flex-direction: column; }
+  .more.up .mpanel { top: auto; bottom: calc(100% + 6px); }
+  .more.open .mpanel { display: flex; animation: drop var(--d2) var(--out) both; }
+  .mrow { display: flex; justify-content: space-between; align-items: center; gap: var(--s5); min-height: 46px; padding: 0 var(--s4); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: 700 14px var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; }
+  .mrow:first-child { border-top: 0; }
+  .mrow .mv { font: 400 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .mrow:hover, .mrow:focus-visible { background: color-mix(in srgb, var(--text) 8%, transparent); outline: 0; }
+  .mrow.bad { color: var(--bad); }
   .item .s .up { color: var(--text); }
   .dot { width: 8px; height: 8px; flex: none; border: 1px solid var(--muted); }
   .dot.on { background: var(--text); border-color: var(--text); }
@@ -179,10 +193,13 @@
   .welcome .mark img { width: 64px; height: 64px; display: block; }
   .welcome b { display: block; color: var(--text); font: 800 32px/1.1 var(--sans); letter-spacing: -.03em; margin-bottom: var(--s3); }
   .msg .body { white-space: pre-wrap; word-wrap: break-word; }
-  .msg.assistant { max-width: 100%; }
-  .msg.assistant .body { font-size: 16px; line-height: 1.65; }
-  .msg.user { align-self: flex-end; max-width: min(82%, 560px); }
-  .msg.user .body { background: var(--bg); border: 1px solid var(--line); padding: 10px var(--s4); }
+  #thread.col { gap: var(--s5); }
+  .msg.assistant { align-self: flex-start; max-width: 100%; }
+  .msg.assistant .body { font-size: 16px; line-height: 1.6; }
+  .msg.user { align-self: flex-end; max-width: min(84%, 560px); display: flex; flex-direction: column; align-items: flex-end; }
+  .msg.user .body { background: var(--text); color: var(--bg); border: 1px solid var(--text); padding: 10px var(--s4); font-size: 16px; line-height: 1.5; text-align: left; }
+  .rcpt { font: 400 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-top: var(--s2); text-align: right; }
+  .rcpt b { font-weight: 400; color: var(--text); }
   .msg.arrive { animation: arrive .38s var(--ease) both; }
   @keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   .msg pre { background: var(--bg); border: 1px solid var(--line); padding: var(--s3) var(--s4); overflow: auto; margin: var(--s3) 0; white-space: pre; font: 400 13px/1.55 var(--mono); letter-spacing: .04em; touch-action: pan-x pan-y pinch-zoom; }
@@ -194,7 +211,7 @@
   details.think > summary::before { content: ""; width: 12px; height: 1px; background: var(--muted); }
   details.think > summary:hover { color: var(--text); }
   details.think pre { white-space: pre-wrap; background: none; border: 0; border-left: 1px solid var(--line); padding: var(--s1) 0 var(--s1) var(--s4); margin: var(--s2) 0 0; font: inherit; letter-spacing: 0; }
-  .stats { font: 400 12px var(--mono); margin-top: var(--s2); color: var(--muted); letter-spacing: .04em; }
+  .stats { font: 400 11px var(--mono); margin-top: var(--s2); color: var(--muted); letter-spacing: .04em; opacity: .7; }
   .msg .err { font-weight: 400; color: var(--text); padding-left: var(--s3); border-left: 2px solid var(--text); margin-top: var(--s2); }
 
   /* composer: one object. text on top, quiet chips below, a line while it works */
@@ -220,9 +237,11 @@
   .chip.on { color: var(--text); }
   .chip.on::before { background: var(--text); border-color: var(--text); }
   .chip:disabled { cursor: default; }
+  select option, select optgroup { background: var(--bg); color: var(--text); }
   .chip select { background: none; border: 0; padding: 0 14px 0 0; height: 100%; font: 400 12px var(--mono); letter-spacing: .04em; text-transform: none; color: inherit; max-width: 40vw; appearance: none; -webkit-appearance: none; cursor: pointer; text-overflow: ellipsis; }
   label.chip::after { content: ""; position: absolute; right: 12px; top: 50%; margin-top: -4px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); pointer-events: none; }
   .chip select:focus { outline: 0; }
+  .chip select option { font: 400 14px var(--mono); letter-spacing: .04em; }
   .chip:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }
 
   /* drawer (phone) */
@@ -354,15 +373,26 @@
 
   /* desktop: sidebar, thread, and a tasks rail beside the chat */
   @media (min-width: 820px) {
-    #app { display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+    :root { --bg: var(--black); --text: var(--white); --muted: var(--silver); --line: var(--graphite); --good: #7FD6A0; --good-bg: rgba(127,214,160,.14); --bad: #FF9A92; --bad-bg: rgba(255,154,146,.14); color-scheme: dark; }
+    #app { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
+    body.v-chat #app { grid-template-columns: 240px minmax(0, 1fr); }
+    body:not(.v-chat) #side { display: none; }
+    #side .lockup, #nav, #sidefoot { display: none; }
     #side { display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--line); padding: var(--s4) var(--s3) var(--s3); min-height: 0; overflow: auto; }
-    #dock, #scrim, #drawer, #menu, #gear, .hmark { display: none !important; }
-    header { padding-left: var(--s6); padding-right: var(--s5); justify-content: flex-start; gap: var(--s3); }
-    #title { max-width: none; font-size: 18px; }
+    #dock, #scrim, #drawer, #menu { display: none !important; }
+    #title { display: none; }
+    #brand, #topnav, #statusbar { display: flex; }
+    .hmark { display: block; }
+    .hmark img { width: 26px; height: 26px; display: block; }
+    header { height: 64px; padding-left: var(--s6); padding-right: var(--s5); justify-content: flex-start; gap: var(--s3); border-bottom: 1px solid var(--line); }
+    #gear { display: grid; margin-left: auto; border: 0; width: var(--tap); color: var(--muted); }
+    #gear:hover, #gear.on { color: var(--text); }
+    #gear svg { transition: transform var(--d4) var(--out); }
+    #gear:hover svg { transform: rotate(45deg); } #gear.on svg { transform: rotate(90deg); }
     .view { padding: var(--s2) var(--s7) var(--s6); }
     #net { padding-left: var(--s6); }
     .col > h2.vt, .col > .row > h2.vt { margin-top: var(--s6); }
-    #tlist h2.vt { margin-top: var(--s6); }
+    #tlist h2.vt { display: none; }
     #composerwrap { padding-bottom: var(--s5); }
     #log { padding: var(--s3) var(--s6) var(--s4); }
     #toast { bottom: 40px; }
@@ -372,11 +402,6 @@
     .tfoot { padding-bottom: var(--s5); }
     .set { grid-template-columns: 200px 1fr; gap: var(--s6); }
   }
-  @media (min-width: 1100px) {
-    body.v-chat #app { grid-template-columns: 264px minmax(0, 1fr) 320px; }
-    body.v-chat #rail { display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); min-height: 0; overflow: auto; padding: var(--s4) var(--s3); }
-  }
-  @media (min-width: 820px) { body:not(.v-chat) header { display: none; } }
   @media (max-width: 819px) {
     h2 { font-size: 34px; }
     .welcome b { font-size: 28px; }
@@ -398,6 +423,18 @@
   #sidenew { display: none; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) var(--s3) var(--s3); }
   #sidenew.on { display: flex; }
   #sidechans { display: flex; flex-direction: column; gap: 2px; }
+  /* index list (wide sidebar) */
+  #sidechans { gap: 0; }
+  .ixrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2); padding: 13px var(--s3); border-top: 1px solid var(--line); cursor: pointer; position: relative; color: var(--muted); transition: color var(--d2) var(--out), background var(--d2) var(--out), transform var(--d2) var(--out); }
+  .ixrow .ixl { font-weight: 700; font-size: 15px; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ixrow .tag { font-size: 10px; line-height: 1; padding: 3px 6px; }
+  .ixrow.hastag { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  .ixrow.hastag .tag { grid-column: 1; justify-self: start; }
+  .ixrow.on { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); box-shadow: inset 2px 0 0 var(--gray); }
+  .ixrow:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
+  @media (hover: hover) { .ixrow:hover { color: var(--text); transform: translateX(3px); } }
+  .ixhead { font: 400 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: var(--s6) var(--s3) var(--s3); border-top: 1px solid var(--line); margin-top: var(--s4); }
+  .ixempty { padding: 13px var(--s3); color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
   #sidefoot { margin-top: auto; padding-top: var(--s3); }
   #rail h2 { font-weight: 700; letter-spacing: -.02em; font-size: 22px; margin: var(--s2) var(--s3) var(--s4); }
   #toast { position: fixed; left: 50%; transform: translateX(-50%) translateY(6px); bottom: calc(104px + var(--safe-b) + var(--kb)); background: var(--text); color: var(--bg); padding: var(--s3) var(--s5); opacity: 0; transition: opacity .2s, transform .25s var(--ease); pointer-events: none; z-index: 9; max-width: 90vw; width: max-content; text-align: center; font-size: 14px; }
@@ -448,19 +485,116 @@
   }
 
 
+
+  /* ---------- desktop shell: top bar with tabs, channels on the left, a status strip below ---------- */
+  #brand, #topnav, #statusbar { display: none; }
+  #brand { font-weight: 800; letter-spacing: -.02em; font-size: 18px; margin-right: var(--s5); }
+  #topnav { position: relative; align-items: stretch; align-self: stretch; gap: 0; }
+  #topnav .tn { position: relative; border: 0; background: none; color: var(--muted); font: 700 14px var(--sans); letter-spacing: -.02em; padding: 0 18px; cursor: pointer; display: flex; align-items: center; gap: 8px; transition: color var(--d2) var(--ease); }
+  #topnav .tn.on, #topnav .tn:hover { color: var(--text); }
+  #topnav .tag { padding: 0 6px; font-size: 11px; }
+  #topline { position: absolute; bottom: -1px; left: 0; height: 2px; width: 20px; background: var(--gray); transition: transform var(--d3) var(--ease), width var(--d3) var(--ease), opacity var(--d2); pointer-events: none; will-change: transform; }
+  #statusbar { flex: none; height: 44px; align-items: center; gap: var(--s6); padding: 0 var(--s6); border-top: 1px solid var(--line); font: 400 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  #sbdev { display: flex; gap: var(--s6); flex: 1; }
+  #sbdev span { display: flex; align-items: center; gap: 8px; } #sbdev i { color: var(--muted); font-style: normal; }
+  #sbdev b { width: 8px; height: 8px; border: 1px solid var(--text); flex: none; } #sbdev b.on { background: var(--text); animation: breathe 3s ease-in-out infinite; }
+  #sbdev span.off { color: var(--muted); }
+  /* wide chat: one calm column, the greeting set large and left, suggestion tiles under it */
+  .tiles { display: none; }
+  @media (min-width: 820px) {
+    #brand, #topnav, #statusbar { display: flex; }   .hmark { display: block; }
+    #log { display: flex; flex-direction: column; justify-content: center; }
+    .welcome { text-align: left; max-width: 800px; width: 100%; padding: 0; margin: auto; }
+    .welcome .mark { display: none; }
+    .welcome b { font-size: clamp(48px, 6vw, 72px); line-height: 1; letter-spacing: -.04em; margin-bottom: var(--s4); }
+    .welcome p { font-size: 18px; }
+    .welcome .tiles { display: flex; gap: 12px; margin-top: var(--s6); }
+    .tile { flex: 1; text-align: left; background: none; color: var(--text); border: 1px solid var(--line); padding: var(--s4); min-height: 88px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font: inherit; transition: border-color var(--d2) var(--ease), transform var(--d2) var(--ease); }
+    .tile b { font: 700 16px var(--sans); letter-spacing: -.02em; margin: 0; display: block; }
+    .tile span { color: var(--muted); font-size: 14px; }
+    .tile:hover { border-color: var(--text); transform: translateY(-2px); }
+    .tile:active { transform: scale(.98); }
+    #composerwrap .col { max-width: 800px; }
+    #log .col { max-width: 860px; }
+    #log .msg.assistant .body { font-size: 19px; line-height: 1.6; }
+    #log .msg.user .body { font-size: 19px; line-height: 1.5; padding: 12px 18px; }
+    #log .msg.user { max-width: min(78%, 640px); }
+    #log .msg.assistant { max-width: 760px; }
+    #log .rcpt { font-size: 12px; }
+  }
+
+  /* ---------- motion language ----------
+     Durations: micro 120, short 200, medium 320, long 480. Enter eases out, exit eases in. Stagger 50ms, at most 5 steps, the rest arrive together.
+     Only transform and opacity move. Reduced motion: movement drops out, a fade stays, loading bars keep running. */
+  :root { --d1: 120ms; --d2: 200ms; --d3: 320ms; --d4: 480ms; --out: cubic-bezier(.2,.7,.2,1); --in: cubic-bezier(.4,0,1,1); --step: 50ms; }
+  @keyframes breathe { 50% { opacity: .45; } }
+  @keyframes down { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes grow { from { transform: scaleY(0); } to { transform: none; } }
+  @keyframes bump { 40% { transform: scale(1.35); } }
+  @keyframes from-right { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+  header { animation: down var(--d4) var(--out) both; }
+  #side { animation: fadein var(--d4) var(--out) .06s both; }
+  #statusbar { animation: fadein var(--d4) var(--out) .24s both; }
+  #composerwrap { animation: step var(--d4) var(--out) .18s both; }
+  .nav.on::before { transform-origin: top; animation: grow var(--d3) var(--out) both; }
+  .ixrow { animation: step var(--d4) var(--out) backwards; }
+  .ixrow:nth-child(2) { animation-delay: 50ms; } .ixrow:nth-child(3) { animation-delay: 100ms; } .ixrow:nth-child(4) { animation-delay: 150ms; } .ixrow:nth-child(n+5) { animation-delay: 200ms; }
+  #sidechans .nav:nth-child(2) { animation-delay: 50ms; } #sidechans .nav:nth-child(3) { animation-delay: 100ms; } #sidechans .nav:nth-child(4) { animation-delay: 150ms; } #sidechans .nav:nth-child(n+5) { animation-delay: 200ms; }
+  .msg.user.arrive { animation: from-right var(--d3) var(--out) both; }
+  .msg.assistant.arrive { animation: fadein var(--d3) var(--out) both, rise var(--d3) var(--out) both; }
+  .tag.bump { animation: bump var(--d3) var(--out); }
+  .welcome .tile { animation: step var(--d4) var(--out) both; animation-delay: calc(var(--i, 0) * var(--step) + 420ms); }
+  @media (hover: hover) { .tcard:hover { transform: translateY(-2px); } }
+  .tcard { transition: border-color var(--d2), transform var(--d2) var(--out); }
+  dialog.sheet[open] { animation: rise var(--d3) var(--out); }
+  .res, .errstate { animation: rise var(--d3) var(--out); }
+  #toast { transition: opacity var(--d2) var(--out), transform var(--d3) var(--out); }
+
+  /* ---------- signal colours: green for go, red for stop. Used only where they carry meaning; everything else stays black, white and gray. ---------- */
+  .btn.ok, .btn.primary.ok { background: var(--good-bg); color: var(--good); border-color: var(--good); }
+  .btn.bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+  .btn.bad.strong { background: var(--bad); color: var(--bg); border-color: var(--bad); }
+  @media (hover: hover) { .btn.ok:hover, .btn.primary.ok:hover { background: var(--good); color: var(--bg); border-color: var(--good); } .btn.bad:hover { background: var(--bad); color: var(--bg); border-color: var(--bad); } }
+  .btn.ok:active, .btn.primary.ok:active { background: var(--good); color: var(--bg); border-color: var(--good); }
+  .btn.bad:active { background: var(--bad); color: var(--bg); border-color: var(--bad); }
+  .flip.bad { color: var(--bad); }
+  .dot.on { background: var(--good); border-color: var(--good); }
+  .dot:not(.on) { border-color: var(--bad); }
+  #sbdev b.on { background: var(--good); border-color: var(--good); } #sbdev b:not(.on) { border-color: var(--bad); }
+  .tag.safe { color: var(--good); border-color: var(--good); background: var(--good-bg); }
+  .ring.done { border-color: var(--good); } .ring.done::after { border-color: var(--good); }
+  .ring.failed { border-color: var(--bad); }
+  .tcard:has(.ring.failed) { border-left: 2px solid var(--bad); }
+  .tcard:has(.ring.done) { border-left: 2px solid var(--good); }
+  #net { border-left-color: var(--bad); } #net b { color: var(--bad); }
+  .errstate { border-left-color: var(--bad); } .errstate b { color: var(--bad); }
+  .res.ok { border-left-color: var(--good); } .res:not(.ok) { border-left: 2px solid var(--bad); }
+
+  /* a little character: the full stop is the mark's gray dot, a dated line above the greeting, one tile that leads */
+  .welcome .when { font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: var(--s4); }
+  .welcome .pt { color: var(--gray); }
+  @media (min-width: 820px) {
+    .tile { min-height: 96px; justify-content: space-between; }
+    .tile > span { font: 400 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+    .tile b { font-size: 17px; line-height: 1.25; }
+    .tile.lead { flex: 2; border-top: 2px solid var(--text); }
+    #center { position: relative; isolation: isolate; overflow: hidden; }
+  }
+
   /* entrances: a screen's contents step in one after another. Only while the screen has just opened, so a refresh never replays them. */
   @keyframes step { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
   .view.enter :is(.col, #tlist, .twrap, .tgroup) > *, .view.enter :is(.tcard, .card, .item, .es) { animation: step .5s var(--ease) both; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(2), .view.enter :is(.tcard, .card, .item):nth-child(2) { animation-delay: 55ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(3), .view.enter :is(.tcard, .card, .item):nth-child(3) { animation-delay: 110ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(4), .view.enter :is(.tcard, .card, .item):nth-child(4) { animation-delay: 165ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(5), .view.enter :is(.tcard, .card, .item):nth-child(5) { animation-delay: 220ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(6), .view.enter :is(.tcard, .card, .item):nth-child(6) { animation-delay: 275ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(7), .view.enter :is(.tcard, .card, .item):nth-child(7) { animation-delay: 330ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(8), .view.enter :is(.tcard, .card, .item):nth-child(8) { animation-delay: 385ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(9), .view.enter :is(.tcard, .card, .item):nth-child(9) { animation-delay: 440ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(10), .view.enter :is(.tcard, .card, .item):nth-child(10) { animation-delay: 495ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(11), .view.enter :is(.tcard, .card, .item):nth-child(11) { animation-delay: 495ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(2), .view.enter :is(.tcard, .card, .item):nth-child(2) { animation-delay: 50ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(3), .view.enter :is(.tcard, .card, .item):nth-child(3) { animation-delay: 100ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(4), .view.enter :is(.tcard, .card, .item):nth-child(4) { animation-delay: 150ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(5), .view.enter :is(.tcard, .card, .item):nth-child(5) { animation-delay: 200ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(6), .view.enter :is(.tcard, .card, .item):nth-child(6) { animation-delay: 250ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(7), .view.enter :is(.tcard, .card, .item):nth-child(7) { animation-delay: 250ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(8), .view.enter :is(.tcard, .card, .item):nth-child(8) { animation-delay: 250ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(9), .view.enter :is(.tcard, .card, .item):nth-child(9) { animation-delay: 250ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(10), .view.enter :is(.tcard, .card, .item):nth-child(10) { animation-delay: 250ms; }
+  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(11), .view.enter :is(.tcard, .card, .item):nth-child(11) { animation-delay: 250ms; }
   .view.enter :is(.tcard, .card) .ring { animation: pop .45s var(--ease) .15s both; }
   @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
   #drawer.enter :is(.nav, .crow, h2, .lockup, .sidehead) { animation: step .45s var(--ease) both; }
@@ -477,13 +611,47 @@
   #dock { animation: dockin .55s var(--ease) .1s both; }
   @keyframes dockin { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 
+  /* reactions: bar + badge on a message (attachReactions) */
+  .msg.rx-on .body { cursor: pointer; }
+  .msg .body:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+  .rx-row { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); min-height: 0; }
+  .msg.user .rx-row { justify-content: flex-end; }
+  .msg.assistant .rx-row { justify-content: flex-start; }
+  .rx-row:empty { display: none; }
+  .rx-bar { display: inline-flex; border: 1px solid var(--line); background: var(--bg); animation: drop var(--d2, .2s) var(--ease) both; }
+  .rx-bar button { appearance: none; background: none; border: 0; border-radius: 0; color: var(--muted); width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; padding: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .rx-bar button + button { border-left: 1px solid var(--line); }
+  .rx-bar button svg, .rx-badge svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .rx-bar button[aria-pressed="true"] { color: var(--text); background: var(--line); }
+  .rx-bar button[data-r="up"][aria-pressed="true"] { color: var(--good); }
+  .rx-bar button[data-r="down"][aria-pressed="true"] { color: var(--bad); }
+  @media (hover: hover) { .rx-bar button:hover { color: var(--text); } }
+  .rx-bar button:active { transform: scale(.94); }
+  .rx-bar button:focus-visible { outline: 1px solid var(--text); outline-offset: -3px; }
+  .rx-badge { display: inline-flex; align-items: center; gap: 4px; font: 400 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 3px 6px; background: var(--bg); }
+  .rx-badge svg { width: 14px; height: 14px; }
+  .rx-badge[data-r="up"] { color: var(--good); } .rx-badge[data-r="down"] { color: var(--bad); }
+  .rx-badge.pop { animation: pop .3s var(--ease) both; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
     #composerwrap.busy .composer::after { transform: none; }
+    .working i::after, .restart i::after { animation: slide 1.3s var(--ease) infinite !important; }
+    .view.on, .welcome .w { animation: fadein var(--d2) linear both !important; }
   }
 </style>
 </head>
 <body>
+
+<div id="net" role="status" aria-live="polite"><span><b>Can't reach the hub.</b> <span id="netwhy" class="muted">Showing what was saved here.</span></span><button class="btn small" id="netretry">Retry</button></div>
+<header>
+  <picture class="hmark" role="link" tabindex="0" aria-label="Home"><source media="(prefers-color-scheme: dark), (min-width: 820px)" srcset="/ui/brand/mark-white.svg"><img src="/ui/brand/mark-black.svg" alt=""></picture>
+  <b id="brand" role="link" tabindex="0" aria-label="monas one, home">monas one</b>
+  <nav id="topnav" aria-label="Screens"><button class="tn on" data-view="chat">Chat</button><button class="tn" data-view="tasks">Tasks<span class="tag" id="tncount" hidden></span></button><button class="tn" data-view="computers">Computers</button><span id="topline"></span></nav>
+  <button class="round" id="menu" aria-label="Channels"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+  <div id="title">Everything</div>
+  <button class="round" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6"/><circle cx="12" cy="12" r="1.6"/><path stroke-width="3" d="M20.00 12.00L22.50 12.00M17.66 17.66L19.42 19.42M12.00 20.00L12.00 22.50M6.34 17.66L4.58 19.42M4.00 12.00L1.50 12.00M6.34 6.34L4.58 4.58M12.00 4.00L12.00 1.50M17.66 6.34L19.42 4.58"/></svg></button>
+</header>
 <div id="app">
 <aside id="side">
   <picture class="lockup"><source media="(prefers-color-scheme: dark)" srcset="/ui/brand/lockup-applied-white.svg"><img src="/ui/brand/lockup-applied-black.svg" alt="monas applied"></picture>
@@ -494,13 +662,7 @@
   <div id="sidefoot"></div>
 </aside>
 <div id="center">
-<div id="net" role="status" aria-live="polite"><span><b>Can't reach the hub.</b> <span id="netwhy" class="muted">Showing what was saved here.</span></span><button class="btn small" id="netretry">Retry</button></div>
-<header>
-  <picture class="hmark"><source media="(prefers-color-scheme: dark)" srcset="/ui/brand/mark-white.svg"><img src="/ui/brand/mark-black.svg" alt=""></picture>
-  <button class="round" id="menu" aria-label="Channels"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
-  <div id="title">Everything</div>
-  <button class="pill" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg><span class="avatar">O</span></button>
-</header>
+
 
 <main>
   <!-- CHAT -->
@@ -526,17 +688,14 @@
   <section id="tasks" class="view"><div class="twrap">
     <div id="tlist">
       <h2 class="vt">Tasks</h2>
-      <div class="tnew"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="tnew" placeholder="Describe a task and monas starts on it"></div>
+      <div class="tnew"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="tnew" placeholder="New task"></div>
       <div id="tlistbody"></div>
     </div>
     <div id="tdetail"></div>
   </div></section>
 
   <!-- MAKE -->
-  <section id="make" class="view"><div class="col">
-    <h2 class="vt">Make</h2>
-    <div class="es" id="makeempty"></div>
-  </div></section>
+  
 
   <!-- COMPUTERS -->
   <section id="computers" class="view"><div class="col wide">
@@ -600,7 +759,7 @@
 
     <div class="set"><h3>Access token</h3><div>
       <div class="kv"><span id="tokstate" style="flex:1"></span>
-        <button class="btn small" id="tokmake">New token</button><button class="btn small" id="tokoff">Remove</button></div>
+        <button class="btn small" id="tokmake">New token</button><button class="btn small bad" id="tokoff">Remove</button></div>
       <p class="help">Without one, anyone on your tailnet can use this hub. With one, other devices have to send it. This window never needs it.</p></div></div>
 
     <div class="set"><h3>Updates</h3><div id="updblock">
@@ -629,16 +788,16 @@
 </div>
 <aside id="rail">
   <h2>Tasks</h2>
-  <div class="tnew"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="railnew" placeholder="Describe a task and monas starts on it"></div>
+  <div class="tnew"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="railnew" placeholder="New task"></div>
   <div id="raillist"></div>
 </aside>
 </div>
 
+<footer id="statusbar"><span id="sbdev"></span></footer>
 <div id="dock">
   <div id="tabs">
     <button data-view="chat" class="on">Chat</button>
     <button data-view="tasks">Tasks<span class="badge" id="tabbadge" aria-label="tasks that need you"></span></button>
-    <button data-view="make">Make</button>
     <span id="tabline"></span>
   </div>
   <button id="compbtn" aria-label="Computers"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/></svg></button>
@@ -699,7 +858,7 @@ function dialog({ title, text, input, secret, value, reveal, confirm = 'OK', can
     const field = input ? el('input', { type: secret ? 'password' : 'text', placeholder: input, 'aria-label': input, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }) : null;
     if (field && value) field.value = value;
     const no = reveal ? null : el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, cancel);
-    const ok = el('button', { class: `btn ${danger ? '' : 'fill'}`, type: 'submit' }, confirm);
+    const ok = el('button', { class: `btn ${danger ? 'bad strong' : 'fill'}`, type: 'submit' }, confirm);
     const form = el('form', { method: 'dialog', onsubmit: (e) => { e.preventDefault(); result = field ? field.value : true; d.close(); } },
       el('h3', { id: tid }, title), text ? el('p', {}, text) : '',
       reveal ? el('div', { class: 'tokv' }, reveal) : '', field || '',
@@ -775,8 +934,8 @@ const mark = (k) => { const n = document.createElementNS(SVGNS, 'svg'); n.setAtt
 const emptyState = (k, title, text, extra, cls = '') => el('div', { class: `es ${cls}` }, mark(k), el('b', {}, title), text ? el('p', {}, text) : '', extra || '');
 
 /* ---------- views ---------- */
-const VIEWS = ['chat', 'tasks', 'make', 'computers', 'settings'];
-const DOCK = ['chat', 'tasks', 'make', 'computers'];   // swipe order, same as the dock
+const VIEWS = ['chat', 'tasks', 'computers', 'settings'];
+const DOCK = ['chat', 'tasks', 'computers'];   // swipe order, same as the dock
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const refreshers = { computers: loadComputers, settings: loadSettings, chat: loadHubData, tasks: loadTasks };
 let lastMain = 'chat';   // the screen Settings returns to
@@ -791,14 +950,33 @@ function showView(name, dir) {
     setTimeout(() => v.classList.remove('from-r', 'from-l'), 320);
   }
   if (was !== name) { const v = $('#' + name); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(v._enter); v._enter = setTimeout(() => v.classList.remove('enter'), 1200); }
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
-  $('#compbtn').classList.toggle('on', name === 'computers');
+  document.querySelectorAll('#tabs button, #topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+  $('#compbtn').classList.toggle('on', name === 'computers'); document.querySelectorAll('#topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   document.body.classList.remove('drawer');
+  $('#gear').classList.toggle('on', name === 'settings');
   document.body.classList.toggle('v-chat', name === 'chat');
   updateTitle(); renderSide(); placeLine();
   refreshers[name]?.();
 }
+const topBtns = () => document.querySelectorAll('#topnav .tn');
+function placeTop() {
+  const b = document.querySelector('#topnav .tn.on'), l = $('#topline');
+  if (!b || !b.offsetWidth) { l.style.opacity = 0; return; }
+  l.style.width = (b.offsetWidth - 36) + 'px'; l.style.transform = `translateX(${b.offsetLeft + 18}px)`; l.style.opacity = 1;
+}
+function renderStatus() {
+  const rows = devices.map(d => el('span', { class: d.state === 'online' ? '' : 'off', title: d.state === 'online' ? 'online' : 'offline' }, el('b', { class: d.state === 'online' ? 'on' : '' }), d.name));
+  $('#sbdev').replaceChildren(...rows);
+}
+function topCount() {
+  const n = tasks.filter(needsYou).length, t = $('#tncount');
+  const was = t.textContent; t.hidden = !n; t.textContent = String(n || '');
+  if (n && was && was !== String(n)) { t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
+}
+topBtns().forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+addEventListener('resize', placeTop); document.fonts?.ready.then(placeTop);
 function placeLine() {
+  placeTop();
   const b = $('#tabs button.on'), line = $('#tabline');
   if (!b || !b.offsetWidth) { line.style.opacity = 0; return; }
   const w = b.offsetWidth - 32;
@@ -808,6 +986,11 @@ addEventListener('resize', placeLine); document.fonts?.ready.then(placeLine);
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 $('#compbtn').addEventListener('click', () => showView('computers'));
 $('#gear').addEventListener('click', () => showView('settings'));
+for (const h of [$('#brand'), $('.hmark')]) {
+  h.style.cursor = 'pointer';
+  h.addEventListener('click', () => { setChannel(''); document.body.classList.remove('drawer'); showView('chat'); });
+  h.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); h.click(); } });
+}
 $('#menu').addEventListener('click', () => { document.body.classList.toggle('drawer'); renderDrawer(); });
 $('#scrim').addEventListener('click', () => document.body.classList.remove('drawer'));
 function updateTitle() {
@@ -820,7 +1003,6 @@ new MutationObserver(() => {
   if (document.body.classList.contains('drawer')) { d.classList.add('enter'); clearTimeout(d._enter); d._enter = setTimeout(() => d.classList.remove('enter'), 1000); }
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 const activeView = () => VIEWS.find(v => $('#' + v).classList.contains('on'));
-$('#makeempty').replaceChildren(mark('make'), el('b', {}, 'Make is empty'), el('p', {}, 'It fills when helpers produce documents or pages.'));
 
 /* ---------- status + hub data ---------- */
 let status = null;
@@ -833,7 +1015,7 @@ async function loadHubData() {
   try { devices = (await api('/api/devices')).devices || []; devState = 'ok'; devErr = ''; } catch (e) { devErr = e.message; devState = devices.length ? 'ok' : 'error'; }
   try { modelIds = (await api('/v1/models')).data.map(m => m.id); } catch (_) { modelIds = []; }
   if (channel && hub.channels.length && !hub.channels.some(c => c.name === channel)) setChannel('');
-  renderChips(); renderDrawer(); updateTitle();
+  renderChips(); renderDrawer(); updateTitle(); renderStatus();
   if (!thread().length) renderThread();
 }
 const chanObj = () => hub.channels.find(c => c.name === channel);
@@ -859,7 +1041,7 @@ function renderDrawer() {
       kids.push(el('div', { class: 'more' },
         el('select', { 'aria-label': 'Default model', onclick: (e) => e.stopPropagation(), onchange: (e) => saveChannel(c.name, c.local_only, e.target.value || null, mem) },
           ...modelOptions(c.model || '', 'Default model')),
-        el('button', { class: 'flip', onclick: async (e) => {
+        el('button', { class: 'flip bad', onclick: async (e) => {
           e.stopPropagation();
           if (!await askConfirm(`Remove #${c.name}?`, 'Its messages in this app stay.', 'Remove')) return;
           try { await api(`/api/hub/channels/${encodeURIComponent(c.name)}`, { method: 'DELETE' }); if (channel === c.name) setChannel(''); loadHubData(); } catch (err) { toast(err.message); }
@@ -896,21 +1078,32 @@ const ICONS = {
 };
 const icon = (k) => { const n = document.createElementNS(SVGNS, 'svg'); n.setAttribute('viewBox', '0 0 24 24'); n.innerHTML = ICONS[k]; return n; };
 function renderSide() {
-  const view = activeView();
+  const view = activeView(); topCount(); renderStatus(); if (view === 'chat' && !thread().length && hubLoaded) renderThread();
   const navItem = (key, label, on, go, extra) => el('div', { class: `nav ${on ? 'on' : ''}`, onclick: go }, icon(key), label, extra || '');
   const needs = tasks.filter(needsYou).length;
   $('#nav').replaceChildren(
     navItem('chat', 'Everything', view === 'chat' && !channel, () => { setChannel(''); showView('chat'); }),
     navItem('tasks', 'Tasks', view === 'tasks', () => showView('tasks'), needs ? el('span', { class: 'tag lock' }, String(needs)) : ''),
-    navItem('make', 'Make', view === 'make', () => showView('make')),
     navItem('computers', 'Computers', view === 'computers', () => showView('computers')));
-  $('#sidechans').replaceChildren(...(hub.channels.length ? hub.channels.map(c => el('div', { class: `nav ${view === 'chat' && channel === c.name ? 'on' : ''}`, onclick: () => { setChannel(c.name); showView('chat'); } },
-    el('span', { class: 'hash' }, '#'), c.name, c.local_only ? el('span', { class: 'tag lock' }, 'local') : '')) : [el('div', { class: 'muted', style: 'padding:6px 12px;font-size:13px' }, 'No channels yet. Add one with +.')]));
+  const pad = (n) => String(n).padStart(2, '0');
+  const ixrow = (num, label, on, go, tag, title) => el('div', { class: `ixrow ${on ? 'on' : ''} ${tag && !tag.classList.contains('lc') ? 'hastag' : ''}`, role: 'button', tabindex: '0', title: title || label, 'aria-current': on ? 'true' : null, onclick: go, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } } },
+    el('span', { class: 'ixl' }, label), tag || '');
+  let ixn = 0;
+  const chanRows = hub.channels.map(c => ixrow(pad(++ixn), c.name, view === 'chat' && channel === c.name, () => { setChannel(c.name); showView('chat'); }, c.local_only ? el('span', { class: 'tag safe lc' }, 'local') : ''));
+  const openTasks = tasks.filter(t => t.status !== 'done' && t.status !== 'failed').slice(0, 8);
+  const taskRows = openTasks.map(t => ixrow(pad(++ixn), t.title, view === 'tasks' && openTaskId === t.id, () => { showView('tasks'); openTask(t.id); }, (t.status === 'awaiting_approval' || t.status === 'suggested' || needsYou(t)) ? el('span', { class: 'tag safe' }, 'needs you') : ''));
+  $('#sidechans').replaceChildren(
+    ixrow('00', 'Everything', view === 'chat' && !channel, () => { setChannel(''); showView('chat'); }),
+    ...(chanRows.length ? chanRows : [el('div', { class: 'ixempty' }, 'No channels yet.')]),
+    ...(taskRows.length ? [el('div', { class: 'ixhead' }, 'Tasks'), ...taskRows] : []));
   $('#sidefoot').replaceChildren(navItem('settings', 'Settings', view === 'settings', () => showView('settings')));
 }
 
 /* ---------- chat ---------- */
 let threads = store.json('monas.threads', {});
+if (!threads || typeof threads !== 'object' || Array.isArray(threads)) threads = {};
+threads = Object.assign(Object.create(null), threads);
+for (const k of Object.keys(threads)) threads[k] = Array.isArray(threads[k]) ? threads[k].filter(m => m && typeof m === 'object') : [];
 let busy = false; let localOnly = store.get('monas.local', '0') === '1'; let thinking = store.get('monas.think', '1') === '1';
 let modelChoice = '';
 const thread = () => (threads[channel] ||= []);
@@ -941,22 +1134,96 @@ function renderBody(text) {
   });
   return frag;
 }
-function msgNode(m) {
+function msgNode(m, opts = {}) {
   const body = el('div', { class: 'body' });
   const wrap = el('div', { class: `msg ${m.role}` }, body);
   paint(wrap, body, m);
+  if (m.role === 'user') receipt(wrap, m);
+  if (opts.react !== false && typeof attachReactions === 'function') attachReactions(wrap, m);
   return wrap;
+}
+/* read receipt under a user message: Sent -> Seen -> Seen · N TPS. Old messages (no m.sent) render nothing. */
+function receiptText(m) {
+  if (!m.seen) return ['Sent'];
+  return m.tps ? ['Seen · ', el('b', {}, `${Math.round(m.tps)} TPS`)] : ['Seen'];
+}
+function receipt(wrap, m) {
+  wrap.querySelector('.rcpt')?.remove();
+  if (!m.sent && !m.seen) return;
+  wrap.insertBefore(el('div', { class: 'rcpt' }, ...receiptText(m)), wrap.querySelector('.rx-row'));
 }
 function paint(wrap, body, m) {
   wrap.querySelector('details.think')?.remove();
   if (m.reasoning) wrap.insertBefore(el('details', { class: 'think' }, el('summary', {}, 'how it thought'), el('pre', {}, m.reasoning)), body);
   body.replaceChildren(renderBody(m.content || ''));
   wrap.querySelector('.stats')?.remove();
-  if (m.timings) wrap.append(el('div', { class: 'stats muted' }, fmtT(m.timings)));
+  if (m.timings) { const st = fmtT({ ...m.timings, gen_tps: null }); if (st) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); }
   if (m.error) body.append(el('div', { class: 'err' }, `That didn't go through: ${m.error}`));
 }
+/* reactions: tap a message for a small bar (up / down / flag); stored as m.react */
+const RX = {
+  up: ['Good', '<svg viewBox="0 0 24 24"><path d="M3 11h4v10H3zM7 11l5-8h1.5v6H20v4l-2 8H7"/></svg>'],
+  down: ['Bad', '<svg viewBox="0 0 24 24"><path d="M3 13h4V3H3zM7 13l5 8h1.5v-6H20v-4l-2-8H7"/></svg>'],
+  flag: ['Flag', '<svg viewBox="0 0 24 24"><path d="M5 21V3M5 4h14l-3 4.5 3 4.5H5"/></svg>'],
+};
+let rxOpen = null;
+function rxClose() { if (rxOpen) { rxOpen(); rxOpen = null; } }
+document.addEventListener('click', e => { if (rxOpen && !e.target.closest?.('.rx-row, .msg.rx-on .body')) rxClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && rxOpen) rxClose(); });
+function attachReactions(wrap, m) {
+  if (!wrap || !m || wrap.classList.contains('rx-on')) return;
+  wrap.classList.add('rx-on');
+  const body = wrap.querySelector('.body') || wrap;
+  body.tabIndex = 0;
+  const row = el('div', { class: 'rx-row' });
+  wrap.append(row);
+  let bar = null, badge = null;
+  const drawBadge = pop => {
+    badge?.remove(); badge = null;
+    if (!m.react || !Object.hasOwn(RX, m.react)) return;
+    badge = el('span', { class: 'rx-badge' + (pop ? ' pop' : ''), 'data-r': m.react, title: RX[m.react][0] });
+    badge.innerHTML = RX[m.react][1] + '<span>' + RX[m.react][0] + '</span>';
+    badge.setAttribute('aria-label', 'Reaction: ' + RX[m.react][0]);
+    row.prepend(badge);
+  };
+  const close = () => { bar?.remove(); bar = null; body.removeAttribute('aria-expanded'); };
+  const set = r => {
+    if (r === m.react) delete m.react; else m.react = r;
+    saveThreads();
+    drawBadge(true);
+    bar?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === m.react)));
+    document.dispatchEvent(new CustomEvent('monas:react', { detail: { message: m, react: m.react || null } }));
+  };
+  const open = () => {
+    rxClose();
+    bar = el('div', { class: 'rx-bar', role: 'group', 'aria-label': 'React to message' });
+    for (const r of Object.keys(RX)) {
+      const b = el('button', { type: 'button', 'data-r': r, 'aria-label': RX[r][0], 'aria-pressed': String(m.react === r), onclick: e => { e.stopPropagation(); set(r); close(); rxOpen = null; } });
+      b.innerHTML = RX[r][1];
+      bar.append(b);
+    }
+    row.append(bar);
+    body.setAttribute('aria-expanded', 'true');
+    rxOpen = close;
+  };
+  const toggle = () => { if (bar) { close(); rxOpen = null; } else open(); };
+  body.addEventListener('click', e => {
+    if (e.detail > 1 || e.target.closest('a, button, summary, pre, input, textarea')) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && body.contains(sel.anchorNode)) return;
+    toggle();
+  });
+  body.addEventListener('dblclick', e => {
+    if (e.target.closest('a, button, summary, pre')) return;
+    getSelection()?.removeAllRanges();
+    close(); rxOpen = null;
+    if (m.react !== 'up') set('up');
+  });
+  body.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === body) { e.preventDefault(); toggle(); if (bar) bar.querySelector('button')?.focus(); } });
+  drawBadge(false);
+}
 const welcomeMark = () => {
-  const p = el('picture', { class: 'mark' }, el('source', { media: '(prefers-color-scheme: dark)', srcset: '/ui/brand/mark-white.svg' }), el('img', { src: '/ui/brand/mark-black.svg', alt: 'monas', width: '64', height: '64' }));
+  const p = el('picture', { class: 'mark' }, el('source', { media: '(prefers-color-scheme: dark), (min-width: 820px)', srcset: '/ui/brand/mark-white.svg' }), el('img', { src: '/ui/brand/mark-black.svg', alt: 'monas', width: '64', height: '64' }));
   return p;
 };
 /* the greeting on the empty chat: it follows the hour and what the hub is doing, and changes every few seconds */
@@ -966,20 +1233,31 @@ function welcomeLines() {
   const hello = h < 5 ? 'Still up.' : h < 12 ? 'Good morning.' : h < 17 ? 'Good afternoon.' : h < 22 ? 'Good evening.' : 'Late one.';
   const up = devices.filter(d => d.state === 'online' && !d.cloud).length;
   const needs = tasks.filter(needsYou).length, run = tasks.filter(t => t.status === 'running').length;
-  const L = [[hello, 'One thread, picked up wherever you left it.'], ['Everything from one.', 'Your computers and models, in a single place.']];
-  if (up) L.push([up === 1 ? 'One computer is awake.' : `${up} computers are awake.`, 'Say something and monas picks the right one.']);
-  if (needs) L.push([needs === 1 ? 'One task needs you.' : `${needs} tasks need you.`, 'Swipe over to Tasks when you are ready.']);
-  if (run) L.push([run === 1 ? 'One thing is running.' : `${run} things are running.`, 'It will be waiting when you look.']);
-  if (hub.channels.some(c => c.memory)) L.push(['Memory stays home.', 'Channels with memory never reach a cloud model.']);
-  L.push(['What are we making?', 'Describe it and a helper picks it up.'], ['Ask it anything.', 'It tries your own machines first.']);
+  const L = [[hello, 'Pick up where you left off.'], ['Everything from one.', 'Your computers. Your models.']];
+  if (up) L.push([up === 1 ? 'One computer awake.' : `${up} computers awake.`, 'monas picks the right one.']);
+  if (needs) L.push([needs === 1 ? 'One task needs you.' : `${needs} tasks need you.`, 'Open Tasks when ready.']);
+  if (run) L.push([run === 1 ? 'One thing running.' : `${run} things running.`, 'Back when it finishes.']);
+  if (hub.channels.some(c => c.memory)) L.push(['Memory stays home.', 'Never reaches the cloud.']);
+  L.push(['What are we making?', 'Describe it.'], ['Ask anything.', 'Local first.']);
   return L;
 }
 function welcomeNode() {
   let n = Number(store.get('monas.wi', '0')) || 0; store.set('monas.wi', String(n + 1));
-  const wl = el('div', { class: 'wl' }), wrap = el('div', { class: 'welcome dyn' }, welcomeMark(), wl);
+  const wl = el('div', { class: 'wl' });
+  const tile = (t, label, go, i, cls = '') => el('button', { class: `tile ${cls}`, style: `--i:${i}`, onclick: go }, el('span', {}, label), el('b', {}, t));
+  const need = tasks.find(needsYou), mem = hub.channels.find(c => c.memory);
+  const tiles = el('div', { class: 'tiles' },
+    need ? tile(need.title.length > 44 ? need.title.slice(0, 43) + '…' : need.title, 'Needs you', () => { showView('tasks'); openTask(need.id); }, 0, 'lead') : tile('Start a task', 'New', () => { showView('tasks'); }, 0, 'lead'),
+    mem ? tile('Ask your memory', '#' + mem.name, () => { setChannel(mem.name); $('#input').focus(); }, 1) : tile('Just ask', 'Chat', () => $('#input').focus(), 1));
+  const wrap = el('div', { class: 'welcome dyn' }, welcomeMark(), wl, tiles); wrap.dataset.need = need ? need.id : '';
   const show = () => {
     const L = welcomeLines(), [t, sub] = L[n++ % L.length];
-    wl.replaceChildren(el('b', {}, ...t.split(' ').flatMap((w, i, a) => [el('span', { class: 'w', style: `--i:${i}` }, w), i < a.length - 1 ? ' ' : ''])), el('p', {}, sub));
+    const words = t.split(' ');
+    const now = new Date(), when = now.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    wl.replaceChildren(el('div', { class: 'when' }, when), el('b', {}, ...words.flatMap((w, i, a) => {
+      const last = i === a.length - 1 && /[.?]$/.test(w);
+      return [el('span', { class: 'w', style: `--i:${i}` }, last ? w.slice(0, -1) : w, last ? el('span', { class: 'pt' }, w.slice(-1)) : ''), i < a.length - 1 ? ' ' : ''];
+    })), el('p', {}, sub));
   };
   show();
   clearInterval(welcomeTimer);
@@ -997,11 +1275,11 @@ function renderThread(arrive = 0) {
   if (!msgs.length && !hubLoaded) { box.replaceChildren(el('div', { class: 'welcome' }, el('div', { class: 'loading', style: 'justify-content:center', 'aria-busy': 'true' }, 'Loading'))); return; }
   if (!msgs.length) {
     const ch = chanObj();
-    if (!channel) { if (!box.querySelector('.welcome.dyn')) box.replaceChildren(welcomeNode()); return; }
+    if (!channel) { const w = box.querySelector('.welcome.dyn'); if (!w || w.dataset.need !== String(tasks.find(needsYou)?.id ?? '')) box.replaceChildren(welcomeNode()); return; }
     clearInterval(welcomeTimer);
     box.replaceChildren(el('div', { class: 'welcome' }, welcomeMark(),
       el('b', {}, channel),
-      ch?.memory ? 'This channel has memory on. It stays on your own computers and nothing here reaches a cloud model.' : ch?.local_only ? 'This channel stays on your own computers. Nothing here reaches a cloud model.' : 'Nothing here yet. Say something.'));
+      ch?.memory ? 'Memory on. Stays on your computers.' : ch?.local_only ? 'Local only.' : 'Say something.'));
     return;
   }
   box.replaceChildren(...msgs.map(msgNode));
@@ -1014,12 +1292,15 @@ async function send() {
   busy = true; $('#send').disabled = true; $('#input').value = ''; $('#input').style.height = 'auto';
   $('#composerwrap').classList.add('busy');
   const msgs = thread();
-  msgs.push({ role: 'user', content: text });
+  const umsg = { role: 'user', content: text, sent: true, seen: false };
+  msgs.push(umsg);
   const reply = { role: 'assistant', content: '', reasoning: '' };
   msgs.push(reply);
   renderThread(2);
   const wrap = $('#thread').lastElementChild, body = wrap.querySelector('.body');
+  const uwrap = wrap.previousElementSibling;
   wrap.classList.add('live');
+  saveThreads();
   try {
     const history = msgs.slice(0, -1).slice(-40).map(m => ({ role: m.role, content: m.content }));
     const payload = { messages: history, stream: true, enable_thinking: thinking };
@@ -1045,7 +1326,10 @@ async function send() {
           const d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
           if (d.reasoning_content) reply.reasoning += d.reasoning_content;
           if (d.content) reply.content += d.content;
-          if (d.reasoning_content || d.content) { pieces++; if (tFirst === null) tFirst = performance.now(); }
+          if (d.reasoning_content || d.content) {
+            pieces++;
+            if (tFirst === null) { tFirst = performance.now(); umsg.seen = true; if (uwrap) receipt(uwrap, umsg); }
+          }
           if (!reply.timings && pieces > 1 && tFirst !== null) {
             reply.live = { gen_tps: pieces / Math.max((performance.now() - tFirst) / 1000, 0.001), ttft_ms: tFirst - t0, completion_tokens: pieces, estimated: true };
           }
@@ -1054,8 +1338,12 @@ async function send() {
         $('#log').scrollTop = $('#log').scrollHeight;
       }
     }
+    const tps = reply.timings?.gen_tps ?? reply.live?.gen_tps;
+    if (tps) umsg.tps = Math.round(tps * 10) / 10;
+    if (pieces) umsg.seen = true;
     delete reply.live;
     paint(wrap, body, reply);
+    if (uwrap) receipt(uwrap, umsg);
   } catch (e) { reply.error = e.message; paint(wrap, body, reply); }
   wrap.classList.remove('live'); $('#composerwrap').classList.remove('busy');
   busy = false; $('#send').disabled = false; saveThreads(); $('#input').focus();
@@ -1101,8 +1389,8 @@ function taskCard(t, goTasks) {
   const appr = t.status === 'awaiting_approval';
   const open = () => { if (goTasks) showView('tasks'); return openTask(t.id); };
   const btn = (label, fn, cls = '') => { const b = el('button', { class: `btn ${cls}`, type: 'button', onclick: async (e) => { e.stopPropagation(); b.disabled = true; try { await fn(); } finally { b.disabled = false; } } }, label); return b; };
-  const acts = appr ? [btn('Approve', () => taskPost(t, 'approve'), 'primary'), btn('Edit', async () => { await open(); $('#tdetail .treply input')?.focus(); }), btn('Decline', () => taskPost(t, 'decline'))]
-    : t.status === 'suggested' ? [btn('Start', () => taskPost(t, 'start'), 'primary'), btn('Dismiss', () => taskPost(t, 'dismiss'))]
+  const acts = appr ? [btn('Approve', () => taskPost(t, 'approve'), 'primary ok'), btn('Edit', async () => { await open(); $('#tdetail .treply input')?.focus(); }), btn('Decline', () => taskPost(t, 'decline'), 'bad')]
+    : t.status === 'suggested' ? [btn('Start', () => taskPost(t, 'start'), 'primary ok'), btn('Dismiss', () => taskPost(t, 'dismiss'), 'bad')]
     : [btn('Open', open), t.status === 'ready' ? btn('Mark done', () => setTaskStatus(t, 'done')) : t.status === 'done' ? btn('Reopen', () => setTaskStatus(t, 'ready')) : ''];
   const sum = t.status === 'failed' ? (t.error || WORD.failed) : (t.summary || WORD[t.status] || t.status);
   const meta = [ago(t.updated), t.model || t.device].filter(Boolean).join(' · ');
@@ -1145,9 +1433,9 @@ async function openTask(id) {
 function closeTaskDetail() { openTaskId = null; $('#tasks').classList.remove('open'); renderTasks(); }
 function renderDetail(t) {
   const box = $('#tdetail');
-  if (!t) { $('#tasks').classList.remove('open'); box.replaceChildren(emptyState('quiet', 'Pick a task', 'Finished work waits here until you say it is done.', '', '')); box.firstChild.style.margin = 'auto'; return; }
+  if (!t) { $('#tasks').classList.remove('open'); box.replaceChildren(emptyState('quiet', 'Pick a task', '', '', '')); box.firstChild.style.margin = 'auto'; return; }
   const msgs = (t.messages || []).map(m => {
-    const n = msgNode({ role: m.role, content: m.content, reasoning: m.reasoning });
+    const n = msgNode({ role: m.role, content: m.content, reasoning: m.reasoning }, { react: false });
     if (m.device) n.append(el('div', { class: 'stats muted' }, `via ${m.device}`));
     return n;
   });
@@ -1171,7 +1459,7 @@ function renderDetail(t) {
       t.error ? el('div', { class: 'msg' }, el('div', { class: 'body' }, el('div', { class: 'err' }, `It stopped: ${t.error}`))) : ''),
     el('div', { class: 'tfoot' },
       el('div', { class: 'tstatus' }, el('div', { class: `ring ${t.status}` }), el('span', { class: 'lbl' }, WORD[t.status] || t.status),
-        el('button', { class: 'flip', onclick: async () => {
+        el('button', { class: 'flip bad', onclick: async () => {
           if (!await askConfirm('Remove this task?', 'It is deleted from the hub and cannot be brought back.', 'Remove')) return;
           try { await api(`/api/tasks/${t.id}`, { method: 'DELETE' }); openTaskId = null; loadTasks(); } catch (e) { toast(e.message); }
         } }, 'Remove'), act),
@@ -1208,6 +1496,42 @@ async function runTest(path, body, slot, btn) {
   catch (e) { slot.replaceChildren(testFail(e)); }
   btn.disabled = false;
 }
+/* one ⋯ menu per computer instead of a row of text buttons */
+let moreOpen = null;
+function closeMore() { if (moreOpen) { moreOpen.classList.remove('open'); moreOpen.querySelector('.mbtn').setAttribute('aria-expanded', 'false'); moreOpen = null; } }
+addEventListener('click', e => { if (moreOpen && !moreOpen.contains(e.target)) closeMore(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
+function moreMenu(d, res) {
+  const patch = async (body, msg) => { closeMore(); try { await api(`/api/devices/${d.id}`, { method: 'PATCH', body }); if (msg) toast(msg); } catch (e) { toast(e.message); } loadComputers(); };
+  const row = (label, value, fn, cls = '') => el('button', { type: 'button', class: `mrow ${cls}`, role: 'menuitem', onclick: fn }, el('span', {}, label), value ? el('span', { class: 'mv' }, value) : '');
+  const items = [
+    row('Stays on', d.always_on ? 'Always on' : 'When awake', () => patch({ always_on: !d.always_on })),
+    row('Runs on', d.cloud ? 'Cloud' : 'My computer', () => patch({ cloud: !d.cloud })),
+  ];
+  if (d.cloud) {
+    items.push(row('Models', '', () => {
+      closeMore();
+      if (!d.models_all?.length) return toast('Press Test first so it can list models.');
+      modelPicker(res, d.models_all, d.only || d.models || [], async (chosen) => { await api(`/api/devices/${d.id}`, { method: 'PATCH', body: { only: chosen } }); loadComputers(); }, 'Save choice');
+    }));
+    items.push(row('Replace key', '', async () => {
+      closeMore();
+      const k = await dialog({ title: 'New API key', text: `For ${d.name}. It stays on the hub computer.`, input: 'API key', secret: true, confirm: 'Replace' });
+      if (k) patch({ token: k }, 'Key replaced');
+    }));
+  }
+  items.push(row('Remove', '', async () => {
+    closeMore();
+    if (await askConfirm(`Remove ${d.name}?`, 'Chats and tasks that used it stay.', 'Remove')) { try { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); } catch (e) { toast(e.message); } loadComputers(); }
+  }, 'bad'));
+  const wrap = el('div', { class: 'more' });
+  const btn = el('button', { type: 'button', class: 'mbtn', 'aria-label': `More for ${d.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => {
+    e.stopPropagation(); const was = moreOpen === wrap; closeMore();
+    if (!was) { wrap.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); moreOpen = wrap; const pn = wrap.querySelector('.mpanel'); wrap.classList.toggle('up', btn.getBoundingClientRect().bottom + pn.offsetHeight + 70 > innerHeight && btn.getBoundingClientRect().top > pn.offsetHeight + 20); items[0].focus(); }
+  } }); btn.innerHTML = '<svg viewBox="0 0 24 24"><rect x="3" y="10.5" width="3" height="3"/><rect x="10.5" y="10.5" width="3" height="3"/><rect x="18" y="10.5" width="3" height="3"/></svg>';
+  wrap.append(btn, el('div', { class: 'mpanel', role: 'menu' }, ...items));
+  return wrap;
+}
 async function loadComputers() {
   if (devState === 'Loading') { $('#dev-on').replaceChildren(loadingBlock('Loading computers')); $('#dev-off').replaceChildren(); }
   await loadHubData();
@@ -1227,15 +1551,7 @@ async function loadComputers() {
       el('div', { class: 'grow' },
         el('div', { class: 't' }, el('span', { class: `dot ${d.state === 'online' ? 'on' : ''}` }), d.name, d.cloud ? el('span', { class: 'tag' }, 'cloud') : ''),
         el('div', { class: 's' }, detail)),
-      el('div', { class: 'row', style: 'gap:2px' }, tbtn,
-        el('button', { class: 'flip', onclick: async () => { try { await api(`/api/devices/${d.id}`, { method: 'PATCH', body: { always_on: !d.always_on } }); loadComputers(); } catch (e) { toast(e.message); } } }, d.always_on ? 'always on' : 'when awake'),
-        el('button', { class: 'flip', onclick: async () => { try { await api(`/api/devices/${d.id}`, { method: 'PATCH', body: { cloud: !d.cloud } }); loadComputers(); } catch (e) { toast(e.message); } } }, d.cloud ? 'cloud' : 'mine'),
-        d.cloud ? el('button', { class: 'flip', onclick: () => {
-          if (!d.models_all?.length) return toast('Press Test first so it can list models.');
-          modelPicker(res, d.models_all, d.only || d.models || [], async (chosen) => { await api(`/api/devices/${d.id}`, { method: 'PATCH', body: { only: chosen } }); loadComputers(); }, 'Save choice');
-        } }, 'models') : '',
-        d.cloud ? el('button', { class: 'flip', onclick: async () => { const k = await dialog({ title: 'New API key', text: `For ${d.name}. It stays on the hub computer.`, input: 'API key', secret: true, confirm: 'Replace' }); if (k) { try { await api(`/api/devices/${d.id}`, { method: 'PATCH', body: { token: k } }); toast('Key replaced'); loadComputers(); } catch (e) { toast(e.message); } } } }, 'key') : '',
-        el('button', { class: 'flip', onclick: async () => { if (await askConfirm(`Remove ${d.name}?`, 'Chats and tasks that used it stay.', 'Remove')) { try { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); } catch (e) { toast(e.message); } loadComputers(); } } }, 'Remove')),
+      el('div', { class: 'row', style: 'gap:var(--s2)' }, tbtn, moreMenu(d, res)),
       res);
   };
   const on = devices.filter(d => d.always_on), off = devices.filter(d => !d.always_on);
@@ -1245,7 +1561,7 @@ async function loadComputers() {
   $('#rdev').replaceChildren(...devices.map(d => el('option', { value: d.id }, d.name)));
   $('#routelist').replaceChildren(...(hub.routes.length ? hub.routes.map(r => el('div', { class: 'item' },
     el('div', { class: 'grow' }, el('div', { class: 't m' }, r.name), el('div', { class: 's' }, `${byId[r.device]?.name || r.device} · ${byId[r.device]?.state || 'offline'}${r.upstream_model ? ' · asks for ' : ''}`, r.upstream_model ? el('span', { class: 'm' }, r.upstream_model) : '')),
-    el('button', { class: 'flip', onclick: async () => { await api(`/api/hub/routes/${encodeURIComponent(r.name)}?device=${encodeURIComponent(r.device)}`, { method: 'DELETE' }); loadComputers(); } }, 'Remove')))
+    el('button', { class: 'flip bad', onclick: async () => { await api(`/api/hub/routes/${encodeURIComponent(r.name)}?device=${encodeURIComponent(r.device)}`, { method: 'DELETE' }); loadComputers(); } }, 'Remove')))
     : [el('div', { class: 'inline' }, 'None. Every model above already works under its own name.')]));
   const seenOn = {};
   devices.forEach(d => (d.models || []).forEach(m => { (seenOn[m] ||= []).push(d); }));
