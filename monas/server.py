@@ -335,7 +335,16 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 raise BatchError(exc.status, str(exc))
             req["model"] = hit.get("auto_model") or model
             try:
-                comp = await upstream_for(hit).complete(req)
+                try:
+                    comp = await upstream_for(hit).complete(req)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 400:
+                        raise
+                    # some servers refuse extra fields or a big max_tokens: try once with the plainest request
+                    logs.add("error", f"batch: {hit['device']['name']} said 400 ({exc}); retrying with a plain request")
+                    plain = {k: v for k, v in req.items() if k != "enable_thinking"}
+                    plain["max_tokens"] = 2048
+                    comp = await upstream_for(hit).complete(plain)
                 break
             except Exception as exc:
                 if attempt == 1 and connect_failed(exc):
