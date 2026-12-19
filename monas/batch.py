@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from . import transcript
 from .hub import flag_true, write_private
 
 PRESETS = ("messages", "documents", "plain")
@@ -30,8 +31,11 @@ MAX_JOB_IMAGES = 300
 CHUNK_DEFAULT, CHUNK_MIN, CHUNK_MAX = 1, 1, 10   # one picture per request: most vision models read several at once badly
 CHUNK_TIMEOUT = 300.0          # seconds one chunk may take (a cold model load can take a minute or more)
 RETRY_DELAY = 2.0
-TAIL_LINES = 20                # transcript lines shown to the model so it can skip screenshots that overlap
-GIVE_UP_AFTER = 5              # chunks failing one after another stop the job (the model is clearly not working)
+GIVE_UP_AFTER = 5              # screenshots (chunks of other presets) failing one after another stop the job
+RETRY_OPTS = {"temperature": 0.3, "frequency_penalty": 0.3, "repeat_penalty": 1.1, "plain": True}   # attempts 2 and 3
+SHORT_PROMPT = "Transcribe this iMessage screenshot. Prefix right-side bubbles with R: and left-side bubbles with L:."
+RECODE_LONG_SIDE = 1568        # attempt 3 re-encodes the picture at this long side (smaller pictures are enlarged 1.5x)
+FMT = 2                        # jobs of the 'messages' preset made by 0.7.4 keep raw per-screenshot readings and merge them
 KEEP_JOBS = 100                # finished jobs kept on disk
 NAME_MAX = 40
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -55,30 +59,32 @@ class JobFatal(Exception):
 
 
 # ---- prompts -----------------------------------------------------------------------------------------------
-def _names(job: dict) -> tuple:
-    return (job.get("me_name") or "Me"), (job.get("them_name") or "Them")
+def _names(job: dict) -> dict:
+    return {"me": job.get("me_name") or "", "them": job.get("them_name") or ""}
 
 
 def system_prompt(job: dict) -> str:
     preset = job["preset"]
     if preset == "messages":
-        me, them = _names(job)
+        multi = job.get("chunk", 1) > 1
         return (
-            "You transcribe screenshots of text message conversations into plain text. Read every screenshot "
-            "carefully, in the order they are given, from top to bottom.\n"
+            "You transcribe screenshots of text message conversations (iMessage) into plain text. Read each screenshot "
+            "on its own, from top to bottom. Do not try to connect screenshots to each other and do not guess who is talking: "
+            "only report which SIDE of the screen each bubble is on.\n"
             "Rules:\n"
-            f"- Write one message per line as \"{me}: <text>\" or \"{them}: <text>\". "
-            f"A bubble on the right side of the screen (blue or green) is {me}. A bubble on the left (grey) is {them}.\n"
-            "- A message that wraps over several lines is still one line of output.\n"
-            "- Keep every date or time header as its own line shaped like \"--- Tue, Dec 9 ---\".\n"
-            "- Keep emoji, links and reactions as text. A reaction goes on its own line as \"[reaction: <emoji or word>]\" "
-            "right after the message it belongs to.\n"
-            "- Mark a photo, sticker, GIF or video as [image]. Write [unclear] for a word you cannot read.\n"
-            "- Copy exactly what is written. Never summarise, never correct spelling or grammar, never invent anything.\n"
-            "- The screenshots can overlap because the person scrolled between them. The request lists the last lines "
-            "already transcribed. Do not write a message again if it is already there or appears in two screenshots: "
-            "continue after it.\n"
-            "- Answer with the transcript lines only: no introduction, no commentary, no headings, no code fences.")
+            "- Write one bubble per line. A bubble on the RIGHT side of the screen (blue or green, sent by the phone's owner) "
+            "starts with \"R: \". A bubble on the LEFT side (grey) starts with \"L: \".\n"
+            "- A message that wraps over several lines is still ONE line of output.\n"
+            "- A date or time header is its own line shaped like \"--- Tue, Dec 9, 11:47 PM ---\".\n"
+            "- A reaction (tapback) goes on its own line, right after the message it belongs to: \"[reaction: <emoji or word>]\".\n"
+            "- Write \"[image]\" for a photo, sticker, GIF or video (\"R: [image]\" or \"L: [image]\"). Write [unclear] for a word "
+            "you cannot read.\n"
+            "- If the first or the last bubble is cut off by the edge of the screen, add \" [cut]\" at the end of that line.\n"
+            "- Copy the text exactly, with typos, emoji and links. Never summarise, never correct anything, never invent anything. "
+            "Do not skip a message because it looks like one you saw before.\n"
+            + ("- Several screenshots are attached. Before each one write a line \"=== image N ===\" (N is the number given in the "
+               "request) and then that screenshot's lines.\n" if multi else "")
+            + "- Answer with these lines only: no introduction, no commentary, no headings, no code fences.")
     if preset == "documents":
         return (
             "You transcribe screenshots or photos of documents into plain text. Read every image carefully, in the "
@@ -97,18 +103,17 @@ def system_prompt(job: dict) -> str:
         "Write [unclear] for a word you cannot read. Answer with that text only: no commentary, no code fences.")
 
 
-def user_text(job: dict, first: int, last: int, tail: list) -> str:
+def user_text(job: dict, first: int, last: int, tail: "list | None" = None) -> str:
     total = len(job["images"])
     count = last - first + 1
     span = f"screenshot {first}" if count == 1 else f"screenshots {first} to {last}"
-    out = []
     if job["preset"] == "messages":
-        if tail:
-            out.append("Already transcribed (the last lines so far). Do not repeat any message that is already here; "
-                       "continue after it:\n<<<\n" + "\n".join(tail) + "\n>>>")
-        else:
-            out.append("Nothing has been transcribed yet.")
-    out.append(f"Transcribe the {count} image{'s' if count != 1 else ''} attached below ({span} of {total}), in order.")
+        if count == 1:
+            return "Transcribe the screenshot attached below. Label each bubble R: (right side) or L: (left side)."
+        nums = ", ".join(str(n) for n in range(first, last + 1))
+        return (f"Transcribe the {count} screenshots attached below, in order (they are numbers {nums}). Write \"=== image N ===\" "
+                "before each one, then its lines, each bubble labelled R: (right side) or L: (left side).")
+    out = [f"Transcribe the {count} image{'s' if count != 1 else ''} attached below ({span} of {total}), in order."]
     if job["preset"] == "plain":
         out.append(f"Label them \"--- image {first} ---\"" + (f" up to \"--- image {last} ---\"." if count > 1 else "."))
     return "\n\n".join(out)
@@ -150,20 +155,6 @@ def clean_output(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.split("\n"))
 
 
-def drop_overlap(lines: list, tail: list) -> list:
-    """Safety net for the 'messages' preset: if the model repeated the end of the transcript, cut the repeat.
-    One repeated line only counts when it is a date header (a lone 'Me: ok' may really be said twice)."""
-    for k in range(min(len(lines), len(tail), TAIL_LINES), 0, -1):
-        if lines[:k] == tail[-k:] and (k >= 2 or lines[0].startswith("---")):
-            return lines[k:]
-    return lines
-
-
-def _tail(text: str) -> list:
-    keep = [ln for ln in text.split("\n") if ln.strip() and not ln.startswith("[chunk ")]
-    return keep[-TAIL_LINES:]
-
-
 def _short(exc: BaseException) -> str:
     msg = _CTRL.sub(" ", str(exc).strip() or exc.__class__.__name__)
     return (msg if isinstance(exc, JobFatal) else f"{exc.__class__.__name__}: {msg}")[:300]
@@ -183,6 +174,7 @@ class BatchEngine:
         self._worker: "asyncio.Task | None" = None
         self._current: "tuple | None" = None
         self._cancel: set = set()
+        self._cache: dict = {}
         self._load()
 
     # ---- files ----
@@ -191,6 +183,9 @@ class BatchEngine:
 
     def _doc(self, jid: str) -> Path:
         return self.root / f"{jid}.txt"
+
+    def _raw(self, jid: str) -> Path:
+        return self.root / f"{jid}.raw.jsonl"
 
     def _ensure_dir(self) -> None:
         if not self.root.is_dir():
@@ -207,13 +202,22 @@ class BatchEngine:
     def _load(self) -> None:
         if not self.root.is_dir():
             return
-        for f in sorted(self.root.glob("*.json")):
+        for f in sorted(p for p in self.root.glob("*.json") if not p.name.endswith(".raw.jsonl")):
             try:
                 j = json.loads(f.read_text())
             except (OSError, ValueError):
                 continue
             if not (isinstance(j, dict) and isinstance(j.get("id"), str) and ID_RE.match(j["id"]) and f.stem == j["id"]
                     and j.get("preset") in PRESETS and isinstance(j.get("images"), list)):
+                continue
+            if j.get("status") in ACTIVE and j["preset"] == "messages" and not j.get("fmt"):
+                # started by 0.7.3 or older: it holds no raw readings, so it cannot be continued or merged again
+                j.update(status="failed", finished=time.time(), error="Started by an older version of the app. Run this import again.")
+                self.jobs[j["id"]] = j
+                try:
+                    self._save(j)
+                except OSError:
+                    pass
                 continue
             if j.get("status") == "running":
                 j["status"] = "queued"          # it was interrupted: it continues from its next chunk
@@ -232,7 +236,7 @@ class BatchEngine:
         out = {k: job.get(k) for k in (
             "id", "status", "preset", "model", "model_used", "chunk", "total_chunks", "done_chunks", "errors", "words",
             "created", "started", "finished", "transcript_id", "title", "delete_images", "images_deleted", "error",
-            "local_only", "channel", "me_name", "them_name")}
+            "local_only", "channel", "me_name", "them_name", "read", "unread", "items", "fmt")}
         out["images"] = len(job["images"])
         out["queue_position"] = (queued.index(job) + 1) if job["status"] == "queued" and job in queued else 0
         return out
@@ -248,13 +252,60 @@ class BatchEngine:
     def exists(self, jid: str) -> bool:
         return isinstance(jid, str) and jid in self.jobs
 
-    def doc_text(self, jid: str) -> "str | None":
+    def structured(self, jid: str) -> bool:
+        """True for a job whose transcript is merged from raw readings (0.7.4 and later, 'messages' preset)."""
+        job = self.jobs.get(jid) if isinstance(jid, str) else None
+        return bool(job and job.get("fmt") == FMT)
+
+    def read_raw(self, jid: str) -> list:
+        """The per-screenshot readings, in order. A half-written last line (a crash) is ignored."""
+        out = []
+        try:
+            with open(self._raw(jid), "rb") as f:
+                data = f.read()
+        except OSError:
+            return out
+        job = self.jobs.get(jid)
+        if job is not None and isinstance(job.get("raw_len"), int):
+            data = data[:job["raw_len"]]        # what a crash left after the last finished chunk does not count
+        for line in data.decode("utf-8", "replace").split("\n"):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and isinstance(e.get("img"), int):
+                out.append(e)
+        return out
+
+    def merged(self, jid: str) -> dict:
+        """merge() of this job's raw readings, cached until the raw file grows."""
+        job = self.jobs[jid]
+        key = (job.get("raw_len"), job.get("me_name"), job.get("them_name"), len(job["images"]), job["status"])
+        hit = self._cache.get(jid)
+        if hit and hit[0] == key:
+            return hit[1]
+        res = transcript.merge(self.read_raw(jid), _names(job), len(job["images"]))
+        self._cache = {jid: (key, res)}
+        return res
+
+    def doc_text(self, jid: str, fmt: str = "txt") -> "str | None":
+        """The transcript. fmt: txt (what people read), context (clean, for pinning to a chat), jsonl, report.
+        None when there is no such job or nothing of that kind exists for it (jsonl and report need a merged job)."""
         if not (isinstance(jid, str) and jid in self.jobs):
+            return None
+        job = self.jobs[jid]
+        if job.get("fmt") == FMT:
+            res = self.merged(jid)
+            return {"txt": transcript.render_txt, "context": transcript.render_context, "jsonl": transcript.render_jsonl,
+                    "report": transcript.render_report}[fmt](res)
+        if fmt in ("jsonl", "report"):
             return None
         try:
             return self._doc(jid).read_text(encoding="utf-8")
         except OSError:
-            return "" if self.jobs[jid]["status"] in ACTIVE else None
+            return "" if job["status"] in ACTIVE else None
 
     # ---- creating, cancelling, deleting ----
     async def create(self, body: dict) -> dict:
@@ -291,7 +342,9 @@ class BatchEngine:
                "words": 0, "tx_len": 0, "created": now, "started": None, "finished": None, "transcript_id": jid,
                "title": f"{PRESET_LABEL[preset]}, {len(images)} screenshot{'s' if len(images) != 1 else ''}",
                "delete_images": delete_images, "images_deleted": None, "error": None, "local_only": local_only,
-               "channel": channel, "me_name": me, "them_name": them}
+               "channel": channel, "me_name": me, "them_name": them, "read": 0, "unread": [], "items": None}
+        if preset == "messages":
+            job.update(fmt=FMT, raw_len=0)
         self.jobs[jid] = job
         self._ensure_dir()
         self._save(job)
@@ -318,12 +371,13 @@ class BatchEngine:
         if job["status"] in ACTIVE:
             raise BatchError(409, "Cancel this job first", "busy")
         self._delete_images(job, force=True)
-        for p in (self._meta(jid), self._doc(jid)):
+        for p in (self._meta(jid), self._doc(jid), self._raw(jid)):
             try:
                 p.unlink()
             except OSError:
                 pass
         del self.jobs[jid]
+        self._cache.pop(jid, None)
         return {"ok": True}
 
     # ---- running ----
@@ -369,6 +423,8 @@ class BatchEngine:
 
     def _finish(self, job: dict, status: str) -> None:
         job["status"], job["finished"] = status, time.time()
+        if job.get("fmt") == FMT:
+            self._finalize(job)
         self._delete_images(job)
         self._save(job)
         self._prune()
@@ -405,6 +461,15 @@ class BatchEngine:
             with open(path, "r+b") as f:
                 f.truncate(job["tx_len"])
 
+    def _truncate_raw(self, job: dict) -> None:
+        path = self._raw(job["id"])
+        self._ensure_dir()
+        if not path.exists():
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+        if path.stat().st_size != job["raw_len"]:
+            with open(path, "r+b") as f:
+                f.truncate(job["raw_len"])
+
     def _append(self, job: dict, text: str) -> None:
         data = (text.rstrip("\n") + "\n").encode("utf-8") if text else b""
         with open(self._doc(job["id"]), "ab") as f:
@@ -413,17 +478,68 @@ class BatchEngine:
             os.fsync(f.fileno())
         job["tx_len"] += len(data)
 
+    def _append_raw(self, job: dict, entries: list) -> None:
+        data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode("utf-8")
+        with open(self._raw(job["id"]), "ab") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        job["raw_len"] += len(data)
+
+    def _finalize(self, job: dict) -> None:
+        """Write the readable transcript from the raw readings and keep the numbers the views show."""
+        try:
+            res = transcript.merge(self.read_raw(job["id"]), _names(job), len(job["images"]))
+            man = res["manifest"]
+            job["read"], job["items"] = man["read"], man["items"]
+            job["unread"] = [f["img"] for f in man["failed"]]
+            job["words"] = len(transcript.render_context(res).split())
+            write_private(self._doc(job["id"]), transcript.render_txt(res))
+        except Exception as exc:                # a bug in rendering must not lose the job; the raw readings are intact
+            self._log("error", f"batch {job['id']}: could not render the transcript ({exc.__class__.__name__})")
+
     async def _run(self, job: dict) -> None:
         job["status"] = "running"
         job["started"] = job["started"] or time.time()
         job["error"] = None
-        self._truncate_doc(job)
+        if job.get("fmt") == FMT:
+            self._truncate_raw(job)
+        else:
+            self._truncate_doc(job)
         self._save(job)
         n, size = len(job["images"]), job["chunk"]
         streak = 0
         for idx in range(job["done_chunks"], job["total_chunks"]):
             first = idx * size + 1
             last = min(n, first + size - 1)
+            if job.get("fmt") == FMT:
+                try:
+                    entries = await self._read_unit(job, first, last)
+                except JobFatal as exc:
+                    job["error"] = str(exc)[:300]
+                    self._finish(job, "failed")
+                    return
+                self._append_raw(job, entries)
+                for e in entries:
+                    if e["ok"]:
+                        streak = 0
+                        job["read"] += 1
+                        job["words"] += sum(len(r["text"].split()) for r in e["records"])
+                    else:
+                        streak += 1
+                        job["unread"].append(e["img"])
+                        job["errors"].append({"chunk": idx + 1, "from": e["img"], "to": e["img"], "reason": e["reason"],
+                                              "error": (e["detail"] or e["reason"])[:300]})
+                    if e.get("note"):
+                        job["errors"].append({"chunk": idx + 1, "from": e["img"], "to": e["img"], "reason": "note", "error": e["note"][:300]})
+                problem = job["errors"][-1]["error"] if job["errors"] else ""
+                job["done_chunks"] = idx + 1
+                self._save(job)
+                if streak >= GIVE_UP_AFTER and idx + 1 < job["total_chunks"]:
+                    job["error"] = f"Stopped: {GIVE_UP_AFTER} screenshots in a row could not be read. Last error: {problem or 'unknown'}"[:300]
+                    self._finish(job, "failed")
+                    return
+                continue
             try:
                 text, problem = await self._chunk(job, idx, first, last)
             except JobFatal as exc:
@@ -434,8 +550,10 @@ class BatchEngine:
                 job["errors"].append({"chunk": idx + 1, "from": first, "to": last, "error": problem[:300]})
             if text is None:
                 text = f"[chunk {idx + 1}: could not read screenshots {first}-{last}]"
+                job["unread"].extend(range(first, last + 1))
                 streak += 1
             else:
+                job["read"] += last - first + 1
                 streak = 0
             self._append(job, text)
             job["done_chunks"] = idx + 1
@@ -447,6 +565,102 @@ class BatchEngine:
                 return
         self._finish(job, "done")
 
+    # ---- asking the model ----
+    async def _ask(self, job: dict, messages: list, opts: "dict | None" = None) -> dict:
+        """One request. Returns {text, finish}; raises ReadFail(reason, detail) for anything that is not a usable answer."""
+        try:
+            args = (messages, job["model"], job["channel"], bool(job["local_only"]))
+            res = await asyncio.wait_for(self.call(*args, opts) if opts else self.call(*args), self.timeout)
+            text = clean_output(res.get("text") or "")
+        except JobFatal:
+            raise
+        except asyncio.TimeoutError:
+            raise ReadFail("timeout", f"no answer within {int(self.timeout)} seconds")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if exc.__class__.__name__ == "NoVision":
+                raise JobFatal("This model can't read images. Pick a vision model.")
+            if exc.__class__.__name__ == "NoRoute" and getattr(exc, "status", None) in (403, 404):
+                raise JobFatal(str(exc))
+            decode = isinstance(exc, (ValueError, KeyError, IndexError, TypeError, AttributeError))
+            raise ReadFail("decode error" if decode else "other", _short(exc))
+        why = looks_broken(text)
+        if why:
+            raise ReadFail("blank" if "nothing" in why else "refused" if "refused" in why else "loop" if "repeated" in why else "other", why)
+        job["model_used"] = res.get("model") or job["model_used"]
+        return {"text": text, "finish": res.get("finish")}
+
+    def _image_part(self, data: bytes, mime: str) -> dict:
+        return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+
+    async def _read_unit(self, job: dict, first: int, last: int) -> list:
+        """Raw entries for screenshots first..last. With several per request the model must separate them with
+        '=== image N ==='; if it does not, each one is read on its own."""
+        nums = list(range(first, last + 1))
+        if len(nums) > 1:
+            got = await self._read_many(job, nums)
+            if got is not None:
+                return [got[n] for n in nums]
+        return [await self._read_single(job, n) for n in nums]
+
+    async def _read_many(self, job: dict, nums: list) -> "dict | None":
+        parts = []
+        for n in nums:
+            hit = self.blobs.get(job["images"][n - 1])
+            if hit is None:
+                return None
+            parts.append(self._image_part(*hit))
+        messages = [{"role": "system", "content": system_prompt(job)},
+                    {"role": "user", "content": [{"type": "text", "text": user_text(job, nums[0], nums[-1])}, *parts]}]
+        try:
+            ans = await self._ask(job, messages)
+        except ReadFail:
+            return None
+        sections = transcript.split_images(ans["text"], nums)
+        if sections is None:
+            return None
+        out = {}
+        for n in nums:
+            recs, st = transcript.parse_screenshot(sections[n], n)
+            if not recs:
+                return None
+            out[n] = {"img": n, "ok": True, "records": recs, "unclear": st["unclear"], "unparsed": st["unparsed"], "junk": st["junk"], "attempts": 1}
+        return out
+
+    async def _read_single(self, job: dict, n: int) -> dict:
+        """One screenshot, up to three attempts, each different: as usual; plainer and a little random with a repetition
+        penalty; a re-encoded picture with the shortest possible prompt."""
+        hit = self.blobs.get(job["images"][n - 1])
+        if hit is None:
+            return {"img": n, "ok": False, "reason": "other", "detail": f"screenshot {n} not found on the hub"}
+        data, mime = hit
+        fail = ReadFail("other", "unknown")
+        for attempt in (1, 2, 3):
+            try:
+                opts = None if attempt == 1 else dict(RETRY_OPTS)
+                if attempt < 3:
+                    messages = [{"role": "system", "content": system_prompt(job)},
+                                {"role": "user", "content": [{"type": "text", "text": user_text(job, n, n)}, self._image_part(data, mime)]}]
+                else:
+                    d2, m2 = await recode(data, mime)
+                    messages = [{"role": "user", "content": [{"type": "text", "text": SHORT_PROMPT}, self._image_part(d2, m2)]}]
+                ans = await self._ask(job, messages, opts)
+                recs, st = transcript.parse_screenshot(ans["text"], n)
+                if not recs:
+                    raise ReadFail("blank", "no message lines in the answer: " + ans["text"][:80].replace("\n", " "))
+                out = {"img": n, "ok": True, "records": recs, "unclear": st["unclear"], "unparsed": st["unparsed"], "junk": st["junk"],
+                       "attempts": attempt}
+                if ans["finish"] == "length":
+                    out["note"] = f"screenshot {n}: the answer hit the length limit and may be cut off"
+                return out
+            except ReadFail as f:
+                fail = f
+            if attempt < 3:
+                await asyncio.sleep(self.retry_delay)
+        return {"img": n, "ok": False, "reason": fail.reason, "detail": fail.detail}
+
+    # ---- documents and plain text (no merging: the text is appended as it comes) ----
     async def _chunk(self, job: dict, idx: int, first: int, last: int) -> tuple:
         """Read first..last; when the server refuses the batch (too many pictures for its context), read it in halves."""
         text, problem = await self._chunk_once(job, idx, first, last)
@@ -468,43 +682,57 @@ class BatchEngine:
             if hit is None:
                 missing.append(k)
                 continue
-            data, mime = hit
-            parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}})
+            parts.append(self._image_part(*hit))
         note = f"screenshot{'s' if len(missing) > 1 else ''} {', '.join(map(str, missing))} not found on the hub" if missing else None
         if not parts:
             return None, note
-        tail = _tail(self._doc(job["id"]).read_text(encoding="utf-8")) if job["preset"] == "messages" else []
         messages = [{"role": "system", "content": system_prompt(job)},
-                    {"role": "user", "content": [{"type": "text", "text": user_text(job, first, last, tail)}, *parts]}]
+                    {"role": "user", "content": [{"type": "text", "text": user_text(job, first, last)}, *parts]}]
         problem = None
         for attempt in (1, 2):
             try:
-                res = await asyncio.wait_for(
-                    self.call(messages, job["model"], job["channel"], bool(job["local_only"])), self.timeout)
-                text = clean_output(res.get("text") or "")
-                why = looks_broken(text)
-                if why:
-                    raise ValueError(why)
-                job["model_used"] = res.get("model") or job["model_used"]
-                lines = text.split("\n")
-                if job["preset"] == "messages":
-                    lines = drop_overlap(lines, tail)
-                if res.get("finish") == "length":
+                ans = await self._ask(job, messages, None if attempt == 1 else dict(RETRY_OPTS))
+                lines = ans["text"].split("\n")
+                if ans["finish"] == "length":
                     note = ((note + "; ") if note else "") + "the answer hit the length limit and may be cut off"
                 lines += [f"[screenshot {m}: file missing]" for m in missing]
                 return "\n".join(lines), note
-            except JobFatal:
-                raise
-            except asyncio.TimeoutError:
-                problem = f"no answer within {int(self.timeout)} seconds"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if exc.__class__.__name__ == "NoVision":
-                    raise JobFatal("This model can't read images. Pick a vision model.")
-                if exc.__class__.__name__ == "NoRoute" and getattr(exc, "status", None) in (403, 404):
-                    raise JobFatal(str(exc))
-                problem = _short(exc)
+            except ReadFail as f:
+                problem = f.detail
             if attempt == 1:
                 await asyncio.sleep(self.retry_delay)
         return None, problem
+
+
+class ReadFail(Exception):
+    """One request gave no usable answer. reason: timeout, blank, refused, loop, decode error or other."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(f"{reason}: {detail}")
+        self.reason, self.detail = reason, detail
+
+
+async def recode(data: bytes, mime: str) -> tuple:
+    """The picture as a JPEG (quality 92) with a long side of 1568 px, or enlarged 1.5x when it is smaller than that.
+    Without Pillow, or when the bytes are not a picture, the original is returned unchanged."""
+    try:
+        from PIL import Image
+    except Exception:
+        return data, mime
+
+    def work() -> tuple:
+        import io
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            im = im.convert("RGB")
+            w, h = im.size
+            long_side = max(w, h)
+            scale = RECODE_LONG_SIDE / long_side if long_side > RECODE_LONG_SIDE else 1.5
+            im = im.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=92)
+            return buf.getvalue(), "image/jpeg"
+    try:
+        return await asyncio.to_thread(work)
+    except Exception:
+        return data, mime

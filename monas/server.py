@@ -324,9 +324,16 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     async def batch_check(model: str, channel: "str | None", local_only: bool) -> None:
         await batch_route(model, channel, local_only)
 
-    async def batch_call(messages: list, model: str, channel: "str | None", local_only: bool) -> dict:
+    async def batch_call(messages: list, model: str, channel: "str | None", local_only: bool, opts: "dict | None" = None) -> dict:
         req = {"messages": messages, "temperature": 0, "stream": False, "enable_thinking": False, "max_tokens": 4096,
                "stop": ["<|end|>", "<|endoftext|>", "<|im_end|>", "<|eot_id|>"]}
+        if opts:      # a retry: a little randomness, a repetition penalty, and the plainest request this hub knows (see below)
+            for k in ("temperature", "frequency_penalty", "repeat_penalty"):
+                if k in opts:
+                    req[k] = opts[k]
+            if opts.get("plain"):
+                req.pop("enable_thinking", None)
+                req["max_tokens"] = 2048
         exclude: set = set()
         for attempt in (1, 2):
             try:
@@ -1054,14 +1061,20 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         return out
 
     @app.get("/api/batch/docs/{jid}")
-    async def batch_doc(jid: str, download: str = ""):
-        text = batch.doc_text(jid)
+    async def batch_doc(jid: str, download: str = "", format: str = "txt"):
+        if format not in ("txt", "context", "jsonl", "report"):
+            return _err(400, "format must be txt, context, jsonl or report", "bad_request")
+        text = batch.doc_text(jid, format)
         if text is None:
+            if format in ("jsonl", "report") and batch.exists(jid):
+                return _err(404, "This import was made by an older version or is not a text-message import, so it has no merged data", "not_found")
             return _err(404, "No such transcript", "not_found")
+        name = {"txt": f"transcript-{jid}.txt", "context": f"transcript-{jid}.txt", "jsonl": f"transcript-{jid}.jsonl",
+                "report": f"report-{jid}.txt"}[format]
         headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
                    "Cache-Control": "no-store",
-                   "Content-Disposition": f'attachment; filename="transcript-{jid}.txt"' if flag_true(download) else "inline"}
-        return Response(text.encode("utf-8"), media_type="text/plain; charset=utf-8", headers=headers)
+                   "Content-Disposition": f'attachment; filename="{name}"' if flag_true(download) else "inline"}
+        return Response(text.encode("utf-8"), media_type="application/x-ndjson; charset=utf-8" if format == "jsonl" else "text/plain; charset=utf-8", headers=headers)
 
     @app.delete("/api/chat/blob/{blob_id}")
     async def blob_delete(blob_id: str):

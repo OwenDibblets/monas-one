@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from monas.batch import MAX_JOB_IMAGES, clean_output, drop_overlap, system_prompt, user_text
+from monas.batch import MAX_JOB_IMAGES, clean_output, system_prompt, user_text
 from monas.chatstore import ChatStore
 from monas.hub import sees_images
 from monas.server import create_app
@@ -31,7 +31,8 @@ def sha(b):
 
 
 class Fake:
-    """A vision engine: image number i becomes 'Them: hello i' and 'Me: reply i'."""
+    """A vision engine: image number i becomes 'L: hello i' and 'R: reply i' (the side of each bubble, never a name).
+    `shots` maps an image number to the exact lines it answers; `fail_times` makes the first k requests for an image fail."""
 
     def __init__(self, models=None):
         self.models = models or MODELS
@@ -44,6 +45,10 @@ class Fake:
         self.hits = 0
         self.empty = False
         self.max_imgs = None     # more pictures than this in one call answers 400 (a small context)
+        self.shots = {}          # image number -> list of lines to answer instead of the default two
+        self.fail_times = {}     # image number -> how many requests for it fail (500) before one works
+        self.seen = {}           # image number -> requests so far
+        self.answer = None       # a fixed answer text for every request (overrides everything)
 
     def img_no(self, part):
         raw = base64.b64decode(part["image_url"]["url"].split(",", 1)[1])
@@ -71,13 +76,17 @@ class Fake:
                 return httpx.Response(400, json={"error": {"message": "context length exceeded"}})
             if nums and nums[0] in self.fail_first:
                 return httpx.Response(500, text="boom")
-            lines = []
-            if self.repeat_tail:
-                text = user[0]["text"]
-                if "<<<" in text:
-                    lines += text.split("<<<\n", 1)[1].split("\n>>>", 1)[0].split("\n")[-2:]
             for n in nums:
-                lines += [f"Them: hello {n}", f"Me: reply {n}"]
+                self.seen[n] = self.seen.get(n, 0) + 1
+            if len(nums) == 1 and self.seen[nums[0]] <= self.fail_times.get(nums[0], 0):
+                return httpx.Response(500, text="boom")
+            lines = []
+            for n in nums:
+                if len(nums) > 1:
+                    lines.append(f"=== image {n} ===")
+                lines += self.shots.get(n, [f"L: hello {n}", f"R: reply {n}"])
+            if self.answer is not None:
+                lines = self.answer.split("\n")
             return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "\n".join(lines)},
                                                           "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 5}})
         return httpx.Response(404)
@@ -127,8 +136,13 @@ class Hub:
             time.sleep(0.02)
         raise AssertionError(f"job stuck: {j}")
 
-    def doc(self, jid):
-        return self.c.get(f"/api/batch/docs/{jid}").text
+    def doc(self, jid, fmt="txt"):
+        return self.c.get(f"/api/batch/docs/{jid}?format={fmt}").text
+
+    def body(self, jid):
+        """The merged messages without the manifest header and without flag marks."""
+        lines = self.doc(jid, "context").split("\n")
+        return [l for l in lines[1:] if l.strip() and not l.startswith("(") and not l.startswith("  [reaction")]
 
 
 @pytest.fixture
@@ -204,49 +218,49 @@ def test_job_unknown_routes(hub):
 
 
 # ---- running: chunks, overlap, order
-def test_chunks_in_order_with_the_tail_passed_on(hub):
+def test_chunks_in_order_and_each_screenshot_is_read_on_its_own(hub):
     ids = hub.images(14)
     jid = hub.job(ids, chunk=6, me_name="Owen", them_name="Sam")
     j = hub.wait(jid)
     assert j["status"] == "done" and j["total_chunks"] == 3 and j["done_chunks"] == 3 and j["errors"] == []
     assert j["model_used"] == "seer-vl" and j["transcript_id"] == jid and j["finished"] and j["started"]
-    text = hub.doc(jid)
-    want = [l for n in range(1, 15) for l in (f"Them: hello {n}", f"Me: reply {n}")]
-    assert text.strip().split("\n") == want
-    assert j["words"] == sum(len(l.split()) for l in want)
+    assert j["read"] == 14 and j["unread"] == [] and j["fmt"] == 2
+    want = [l for n in range(1, 15) for l in (f"Sam: hello {n}", f"Owen: reply {n}")]
+    assert hub.body(jid) == want                         # R is Owen, L is Sam: names are added by code
+    assert j["words"] == len(hub.doc(jid, "context").split())
     sizes = [sum(1 for p in c["messages"][-1]["content"] if p["type"] == "image_url") for c in hub.fake.calls]
     assert sizes == [6, 6, 2]
-    first, second = hub.fake.calls[0], hub.fake.calls[1]
+    first = hub.fake.calls[0]
     assert first["temperature"] == 0 and first["stream"] is False and "channel" not in first
-    assert "Nothing has been transcribed" in first["messages"][-1]["content"][0]["text"]
-    t2 = second["messages"][-1]["content"][0]["text"]
-    assert "Me: reply 6" in t2 and "Them: hello 6" in t2 and "screenshots 7 to 12 of 14" in t2
-    assert t2.count("\n") < 40     # only the last ~20 lines, not the whole transcript
+    text = first["messages"][-1]["content"][0]["text"]
+    assert "<<<" not in text and "Already transcribed" not in text and "=== image N ===" in text
+    for c in hub.fake.calls:                              # no transcript tail, no names, ever
+        assert "Owen" not in json.dumps(c["messages"]) and "Sam" not in json.dumps(c["messages"])
     sysmsg = first["messages"][0]["content"]
-    assert "Owen:" in sysmsg and "Sam:" in sysmsg and "right" in sysmsg and "never summarise" in sysmsg.lower()
+    assert "R: " in sysmsg and "L: " in sysmsg and "RIGHT" in sysmsg and "never summarise" in sysmsg.lower() and "[cut]" in sysmsg
     assert all(p["image_url"]["url"].startswith("data:image/jpeg;base64,") for p in first["messages"][-1]["content"][1:])
 
 
-def test_tail_is_limited_to_twenty_lines(hub):
-    ids = hub.images(12)
-    jid = hub.job(ids, chunk=6)
+def test_requests_never_carry_earlier_transcript_text(hub):
+    jid = hub.job(hub.images(12), chunk=1)
     hub.wait(jid)
-    t2 = hub.fake.calls[1]["messages"][-1]["content"][0]["text"]
-    block = t2.split("<<<\n", 1)[1].split("\n>>>", 1)[0].split("\n")
-    assert len(block) == 12                                  # the first chunk wrote 12 lines
-    hub2 = hub.images(30, start=100)
-    jid = hub.job(hub2, chunk=10)
-    hub.wait(jid)
-    t = hub.fake.calls[-1]["messages"][-1]["content"][0]["text"]
-    assert len(t.split("<<<\n", 1)[1].split("\n>>>", 1)[0].split("\n")) == 20
+    assert len(hub.fake.calls) == 12
+    for c in hub.fake.calls[1:]:
+        t = c["messages"][-1]["content"][0]["text"]
+        assert "hello" not in t and "reply" not in t and len(t) < 200
 
 
-def test_a_model_that_repeats_the_end_of_the_transcript_is_cut_back(hub):
-    hub.fake.repeat_tail = True
-    jid = hub.job(hub.images(12), chunk=6)
+def test_a_model_that_repeats_earlier_messages_is_merged_not_duplicated(hub):
+    # every screenshot also shows the last two messages of the one before it (as scrolling does)
+    shots = {1: ["L: a very long first message that is easy to recognise", "R: second one is here too"]}
+    for n in range(2, 7):
+        shots[n] = [*shots[n - 1][-2:], f"L: new message {n} from claire", f"R: new reply {n} from me"]
+    hub.fake.shots = shots
+    jid = hub.job(hub.images(6), chunk=1)
     hub.wait(jid)
-    lines = hub.doc(jid).strip().split("\n")
-    assert len(lines) == len(set(lines)) == 24
+    lines = hub.body(jid)
+    assert len(lines) == len(set(lines)) == 2 + 5 * 2
+    assert "no-overlap" not in hub.doc(jid, "report")
 
 
 def test_other_presets_use_their_own_prompts(hub):
@@ -263,27 +277,30 @@ def test_other_presets_use_their_own_prompts(hub):
 
 
 def test_prompt_helpers():
-    job = {"preset": "messages", "me_name": "", "them_name": "", "images": ["a"] * 3}
-    assert '"Me: <text>"' in system_prompt(job) and '"Them: <text>"' in system_prompt(job)
-    assert "screenshot 2 of 3" in user_text(job, 2, 2, [])
-    assert clean_output("```text\nMe: hi  \nThem: yo\n```") == "Me: hi\nThem: yo"
-    assert drop_overlap(["a", "b", "c"], ["x", "a", "b"]) == ["c"]
-    assert drop_overlap(["Me: ok"], ["Me: ok"]) == ["Me: ok"]              # one repeated line may be real
-    assert drop_overlap(["--- Tue ---", "Me: x"], ["Me: y", "--- Tue ---"]) == ["Me: x"]
+    job = {"preset": "messages", "me_name": "Owen", "them_name": "Sam", "images": ["a"] * 3, "chunk": 1}
+    s = system_prompt(job)
+    assert "R: " in s and "L: " in s and "Owen" not in s and "Sam" not in s and "=== image N ===" not in s
+    assert "=== image N ===" in system_prompt({**job, "chunk": 4})
+    assert "R:" in user_text(job, 2, 2) and "<<<" not in user_text(job, 2, 2, ["x"])
+    assert "=== image N ===" in user_text(job, 1, 3)
+    assert clean_output("```text\nR: hi  \nL: yo\n```") == "R: hi\nL: yo"
 
 
 # ---- failures
-def test_a_failed_chunk_is_retried_then_recorded_and_the_job_goes_on(hub):
+def test_a_failed_screenshot_is_retried_three_ways_then_recorded_as_a_gap(hub):
     hub.fake.fail_first = {7}
     jid = hub.job(hub.images(14), chunk=6)
     j = hub.wait(jid)
-    assert j["status"] == "done" and j["done_chunks"] == 3
-    assert len(j["errors"]) == 1 and (j["errors"][0]["chunk"], j["errors"][0]["from"], j["errors"][0]["to"]) == (2, 7, 12)
-    lines = hub.doc(jid).strip().split("\n")
-    assert "[chunk 2: could not read screenshots 7-12]" in lines
-    assert lines.index("[chunk 2: could not read screenshots 7-12]") == 12 and lines[-1] == "Me: reply 14"
-    tries = [c for c in hub.fake.calls if "screenshots 7 to 12" in c["messages"][-1]["content"][0]["text"]]
-    assert len(tries) == 2          # one retry
+    assert j["status"] == "done" and j["done_chunks"] == 3 and j["read"] == 13 and j["unread"] == [7]
+    assert len(j["errors"]) == 1 and (j["errors"][0]["chunk"], j["errors"][0]["from"], j["errors"][0]["to"]) == (2, 7, 7)
+    assert j["errors"][0]["reason"] == "other"
+    lines = hub.body(jid)
+    assert "[GAP: screenshot 7 not read]" in lines and "could not read" not in hub.doc(jid)
+    assert lines.index("[GAP: screenshot 7 not read]") == 12 and lines[-1] == "Me: reply 14"
+    assert hub.doc(jid).startswith("14 screenshots \u00b7 13 read \u00b7 1 unread (7) \u00b7 ")
+    tries = [c for c in hub.fake.calls if "screenshot attached below" in c["messages"][-1]["content"][0]["text"]
+             or c["messages"][-1]["content"][0]["text"].startswith("Transcribe this iMessage")]
+    assert len(tries) >= 3          # the whole chunk first, then the lone screenshot three times
 
 
 def test_a_slow_chunk_times_out(hub):
@@ -292,7 +309,8 @@ def test_a_slow_chunk_times_out(hub):
     jid = hub.job(hub.images(2), chunk=2)
     j = hub.wait(jid)
     assert j["status"] == "done" and "no answer within" in j["errors"][0]["error"]
-    assert "[chunk 1: could not read screenshots 1-2]" in hub.doc(jid)
+    assert hub.body(jid) == ["[GAP: screenshot 1 not read]", "[GAP: screenshot 2 not read]"]
+    assert [e["reason"] for e in hub.c.get(f"/api/batch/jobs/{jid}").json()["errors"]] == ["timeout", "timeout"]
 
 
 def test_five_chunks_failing_in_a_row_stop_the_job(hub):
@@ -313,7 +331,8 @@ def test_an_empty_answer_counts_as_a_failure(hub):
     hub.fake.empty = True
     j = hub.wait(hub.job(hub.images(2), chunk=2))
     assert j["status"] == "done" and "sent back nothing" in j["errors"][0]["error"]
-    assert "[chunk 1: could not read screenshots 1-2]" in hub.doc(j["id"])
+    assert hub.body(j["id"]) == ["[GAP: screenshot 1 not read]", "[GAP: screenshot 2 not read]"]
+    assert {e["reason"] for e in j["errors"]} == {"blank"}
 
 
 # ---- cancel, queue, resume
@@ -326,7 +345,7 @@ def test_cancel_a_running_job(hub):
     assert hub.c.post(f"/api/batch/jobs/{jid}/cancel").status_code == 200
     j = hub.wait(jid)
     assert j["status"] == "cancelled" and 1 <= j["done_chunks"] < 6
-    assert hub.doc(jid).count("\n") == 2 * 2 * j["done_chunks"]
+    assert len(hub.body(jid)) == 2 * 2 * j["done_chunks"]
     n = hub.fake.hits
     time.sleep(0.4)
     assert hub.fake.hits == n          # nothing keeps running
@@ -363,15 +382,15 @@ def test_a_running_job_resumes_after_a_restart(tmp_path):
     # the hub stopped mid-job; a half-written line from a crash is left behind
     meta = json.loads((tmp_path / "home" / "batch" / f"{jid}.json").read_text())
     assert meta["status"] == "running" and meta["done_chunks"] >= 2
-    with open(tmp_path / "home" / "batch" / f"{jid}.txt", "ab") as f:
-        f.write(b"Them: half a li")
+    with open(tmp_path / "home" / "batch" / f"{jid}.raw.jsonl", "ab") as f:
+        f.write(b'{"img": 9, "ok": true, "records": [{"img": 9, "side": "L", "text": "half a li')
     fake2 = Fake()
     fake2.index = fake.index
     with Hub(tmp_path, fake2) as h2:
         j = h2.wait(jid)
         assert j["status"] == "done" and j["done_chunks"] == 5
         want = [l for n in range(1, 11) for l in (f"Them: hello {n}", f"Me: reply {n}")]
-        assert h2.doc(jid).strip().split("\n") == want
+        assert h2.body(jid) == want
         assert len(fake2.calls) == 5 - meta["done_chunks"]       # only the chunks that were left
 
 

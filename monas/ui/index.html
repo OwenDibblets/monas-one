@@ -795,6 +795,11 @@
   .tview { white-space: pre-wrap; word-break: break-word; font: 400 15px/1.6 var(--sans); max-height: 44vh; overflow: auto; border: 1px solid var(--line); padding: var(--s3); user-select: text; -webkit-user-select: text; touch-action: pan-y; }
   .tview:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .bsheet .acts { margin-top: var(--s2); }
+  .bsheet .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: var(--s2); margin-top: var(--s2); }
+  .bsheet .tools .btn { min-height: var(--tap); padding-top: 0; padding-bottom: 0; }
+  .bsheet .jmani { font: 700 15px/1.4 var(--sans); letter-spacing: -.01em; }
+  .bsheet .jmani .bad { color: var(--bad); }
+  .bsheet .rview { font: 400 13px/1.55 var(--mono); max-height: 56vh; }
 
   @media (prefers-reduced-motion: reduce) {
     #composerwrap.busy .composer::after { opacity: .35; }
@@ -2486,7 +2491,7 @@ const estTokens = (chars) => Math.ceil(chars / 3.5);
 const fmtTok = (n) => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
 const fmtMB = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 const jobActive = (j) => j.status === 'queued' || j.status === 'running';
-const jobRead = (j) => { const n = Math.min(j.images, (j.done_chunks || 0) * (j.chunk || 1)); return Math.max(0, n - (j.errors || []).reduce((a, e) => a + Math.max(0, (e.to || 0) - (e.from || 0) + 1), 0)); };
+const jobRead = (j) => { if (j.fmt) return j.read || 0; const n = Math.min(j.images, (j.done_chunks || 0) * (j.chunk || 1)); return Math.max(0, n - (j.errors || []).reduce((a, e) => a + Math.max(0, (e.to || 0) - (e.from || 0) + 1), 0)); };
 const STATUS_WORD = { queued: 'waiting', running: 'running', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 
 /* ---- jobs: load, poll while one runs (not while the page is hidden), and show it ---- */
@@ -2517,6 +2522,7 @@ function barJob() {
 function jobLine(j) {
   if (j.status === 'running') return [`Transcribing ${Math.min((j.done_chunks || 0) + 1, j.total_chunks)} of ${j.total_chunks}`, ` · ${jobRead(j)} screenshots read`];
   if (j.status === 'queued') return ['Waiting in line', j.queue_position ? ` · position ${j.queue_position}` : ''];
+  if (j.status === 'done' && j.fmt) return ['Transcript ready', ` · ${j.read || 0} of ${j.images} read${j.items ? ` · ${j.items} to check` : ''}`];
   if (j.status === 'done') return ['Transcript ready', ` · ${(j.words || 0).toLocaleString()} words${j.errors?.length ? ` · ${j.errors.length} part${j.errors.length > 1 ? 's' : ''} unreadable` : ''}`];
   if (j.status === 'failed') return ['Import stopped', j.error ? ` · ${j.error}` : ''];
   return ['Import cancelled', ''];
@@ -2675,7 +2681,7 @@ function openJobSheet(id) {
   showJob(d, body, id);
 }
 function showJob(d, body, id) {
-  B.view = { id, d, body, text: null, loading: false, bad: '' };
+  B.view = { id, d, body, text: null, ctx: '', loading: false, bad: '' };
   d.querySelector('h3').textContent = 'Screenshot import';
   d.querySelector('.sub')?.remove();
   d.addEventListener('close', () => { if (B.view && B.view.d === d) B.view = null; d.remove(); }, { once: true });
@@ -2684,13 +2690,13 @@ function showJob(d, body, id) {
 }
 async function loadJobText(v) {
   if (v.loading || v.text !== null) return; v.loading = true;
-  try { v.text = await ctxDoc(v.id); } catch (e) { v.text = ''; v.bad = 'The transcript could not be loaded.'; }
+  try { [v.text, v.ctx] = await Promise.all([viewDoc(v.id), ctxDoc(v.id)]); } catch (e) { v.text = ''; v.ctx = ''; v.bad = 'The transcript could not be loaded.'; }
   v.loading = false; paintJobSheet();
 }
-async function downloadDoc(id) {
+async function downloadDoc(id, fmt = 'txt', ext = 'txt') {
   try {
-    const r = await fetch(`/api/batch/docs/${encodeURIComponent(id)}?download=1`); if (!r.ok) throw new Error(String(r.status));
-    const u = URL.createObjectURL(await r.blob()), a = el('a', { href: u, download: `transcript-${id}.txt` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+    const r = await fetch(`/api/batch/docs/${encodeURIComponent(id)}?format=${fmt}&download=1`); if (!r.ok) throw new Error(String(r.status));
+    const u = URL.createObjectURL(await r.blob()), a = el('a', { href: u, download: `${fmt === 'report' ? 'report' : 'transcript'}-${id}.${ext}` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
   } catch (_) { toast('Could not download that.'); }
 }
 function paintJobSheet() {
@@ -2702,12 +2708,12 @@ function paintJobSheet() {
     return;
   }
   if (!jobActive(j)) loadJobText(v);
-  const sig = JSON.stringify([j, v.text === null ? -1 : v.text.length, v.bad, ctxFor(channel)?.doc === j.id]);
+  const sig = JSON.stringify([j, v.text === null ? -1 : v.text.length, v.ctx.length, v.bad, ctxFor(channel)?.doc === j.id]);
   swap(v.body, sig, () => buildJob(j, v));
 }
 function buildJob(j, v) {
   const out = [];
-  const active = jobActive(j), [a, b] = jobLine(j), p = j.total_chunks ? (j.done_chunks || 0) / j.total_chunks : 0;
+  const active = jobActive(j), [a, b0] = jobLine(j), b = (j.fmt && j.status === 'done') ? '' : b0, p = j.total_chunks ? (j.done_chunks || 0) / j.total_chunks : 0;
   out.push(el('div', { class: 'jhead' }, el('div', { class: 'jt' }, j.title), el('span', { class: 'tag' + (j.status === 'done' ? ' safe' : '') }, STATUS_WORD[j.status] || j.status)));
   if (active) {
     out.push(el('div', { class: 'jline', role: 'status' }, a, el('span', { class: 'm' }, b)));
@@ -2718,27 +2724,49 @@ function buildJob(j, v) {
     return out;
   }
   const text = v.text || '';
-  const toks = estTokens(text.length);
+  const toks = estTokens((v.ctx || text).length);      // what a chat would receive: the clean text, without flag marks
   out.push(el('div', { class: 'jline' }, a, el('span', { class: 'm' }, b)));
   if (j.status === 'failed' && j.error) out.push(el('div', { class: 'berr' }, j.error));
+  if (j.fmt && j.status !== 'queued') out.push(el('div', { class: 'jmani', id: 'jmanifest' }, `${j.read || 0} of ${j.images} read`, (j.unread || []).length ? el('span', { class: 'bad' }, ` · ${j.unread.length} unread (${j.unread.join(', ')})`) : '', j.items ? ` · ${j.items} item${j.items === 1 ? '' : 's'} to check` : ''));
   if (text) out.push(el('div', { class: 'jstat mono' }, `${(j.words || 0).toLocaleString()} words · ~${fmtTok(toks)} tokens${j.model_used ? ' · ' + j.model_used : ''}`));
   if (toks > CTX_TOKENS * CTX_WARN) out.push(el('div', { class: 'berr' }, `About ${fmtTok(toks)} tokens: over ${Math.round(CTX_WARN * 100)}% of a ${fmtTok(CTX_TOKENS)} context. A model may not fit all of it. Nothing is cut.`));
   if (j.images_deleted != null) out.push(el('p', { class: 'help' }, `${j.images_deleted} screenshot${j.images_deleted === 1 ? '' : 's'} deleted from the hub.`));
-  if (j.errors?.length) out.push(el('details', { class: 'fold' }, el('summary', {}, `${j.errors.length} part${j.errors.length > 1 ? 's' : ''} could not be read`), ...j.errors.map(e => el('p', { class: 'help' }, `Screenshots ${e.from}-${e.to}: ${e.error}`))));
+  const bad = (j.errors || []).filter(e => e.reason !== 'note');
+  if (bad.length) out.push(el('details', { class: 'fold' }, el('summary', {}, `${bad.length} ${j.fmt ? 'screenshot' : 'part'}${bad.length > 1 ? 's' : ''} could not be read`), ...bad.map(e => el('p', { class: 'help' }, `${e.from === e.to ? 'Screenshot ' + e.from : `Screenshots ${e.from}-${e.to}`}${e.reason ? ' (' + e.reason + ')' : ''}: ${e.error}`))));
   out.push(v.text === null ? el('div', { class: 'loading' }, 'Loading transcript') : el('div', { class: 'tview', id: 'tview', tabindex: '0', role: 'region', 'aria-label': 'Transcript' }, text || v.bad || '(empty)'));
   const pinned = ctxFor(channel)?.doc === j.id;
   const useBtn = el('button', { class: 'btn primary', type: 'button', id: 'juse', onclick: async () => { await pinCtx(channel, j.id, `${j.title}`); v.d.close(); } }, pinned ? 'Pinned to this chat' : 'Use in this chat');
   useBtn.disabled = !text || pinned;
   const copyBtn = el('button', { class: 'btn', type: 'button', id: 'jcopy', onclick: () => { navigator.clipboard?.writeText(text).then(() => toast('Copied'), () => toast('Could not copy')); } }, 'Copy'); copyBtn.disabled = !text;
   const downBtn = el('button', { class: 'btn', type: 'button', id: 'jdown', onclick: () => downloadDoc(j.id) }, 'Download .txt'); downBtn.disabled = !text;
+  const tools = [copyBtn, downBtn];
+  if (j.fmt) {
+    const jl = el('button', { class: 'btn', type: 'button', id: 'jjsonl', onclick: () => downloadDoc(j.id, 'jsonl', 'jsonl') }, 'Download .jsonl'); jl.disabled = !text;
+    const rp = el('button', { class: 'btn', type: 'button', id: 'jreport', onclick: () => openReport(j.id) }, 'View report'); rp.disabled = !text;
+    tools.push(jl, rp);
+  }
+  out.push(el('div', { class: 'tools' }, ...tools));
   out.push(el('div', { class: 'acts' },
     el('button', { class: 'btn bad', type: 'button', id: 'jdel', onclick: async () => {
       if (!await askConfirm('Delete this transcript?', 'It is removed from the hub and unpinned everywhere. This cannot be undone.', 'Delete')) return;
       try { await api(`/api/batch/jobs/${j.id}`, { method: 'DELETE' }); toast('Deleted'); v.d.close(); } catch (x) { toast(x.message); }
       batchLoad();
     } }, 'Delete'),
-    copyBtn, downBtn, useBtn));
+    useBtn));
   return out;
+}
+/* the coverage manifest and the list of things to check, on top of the transcript sheet */
+async function openReport(id) {
+  const { d, body } = makeSheet('Import report');
+  d.classList.add('rsheet');
+  body.append(el('div', { class: 'loading' }, 'Loading report'));
+  d.addEventListener('close', () => d.remove(), { once: true });
+  try {
+    const r = await fetch(`/api/batch/docs/${encodeURIComponent(id)}?format=report`); if (!r.ok) throw new Error(String(r.status));
+    const t = await r.text();
+    body.replaceChildren(el('div', { class: 'tview rview', id: 'rview', tabindex: '0', role: 'region', 'aria-label': 'Import report' }, t),
+      el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', id: 'rdown', onclick: () => downloadDoc(id, 'report', 'txt') }, 'Download'), el('button', { class: 'btn primary', type: 'button', id: 'rclose', onclick: () => d.close() }, 'Close')));
+  } catch (_) { body.replaceChildren(el('p', { class: 'help' }, 'The report could not be loaded.'), el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Close'))); }
 }
 
 /* ---- pinned context: one document per channel, the same on every device ---- */
@@ -2756,14 +2784,16 @@ function applyCtx(map) {
   }
   if (changed) { store.set('monas.ctx', JSON.stringify(ctxMap)); renderCtxBar(); if (B.view) paintJobSheet(); }
 }
-async function ctxDoc(id) {
-  const hit = docCache.get(id); if (hit !== undefined) return hit;
-  const r = await fetch(`/api/batch/docs/${encodeURIComponent(id)}`);
+async function fetchDoc(id, fmt) {
+  const key = `${id}|${fmt}`, hit = docCache.get(key); if (hit !== undefined) return hit;
+  const r = await fetch(`/api/batch/docs/${encodeURIComponent(id)}?format=${fmt}`);
   if (!r.ok) throw Object.assign(new Error(String(r.status)), { status: r.status });
-  const t = await r.text(); docCache.set(id, t);
-  if (docCache.size > 6) docCache.delete(docCache.keys().next().value);
+  const t = await r.text(); docCache.set(key, t);
+  if (docCache.size > 8) docCache.delete(docCache.keys().next().value);
   return t;
 }
+const ctxDoc = (id) => fetchDoc(id, 'context');    // the clean transcript: what a chat receives and what the token estimate counts
+const viewDoc = (id) => fetchDoc(id, 'txt');       // the transcript with its manifest and flag marks, for reading
 const ctxSystem = (pin, text) => `The user imported a document and pinned it to this conversation. Use it as reference when answering. Quote it exactly when asked; do not invent anything that is not in it.\n\nTitle: ${pin.title || 'Transcript'}\n\n<document>\n${text}\n</document>`;
 function ctxWarnOnce(pin, text) {
   const t = estTokens(text.length); if (t <= CTX_TOKENS * CTX_WARN || ctxWarned.has(pin.doc)) return;
@@ -2793,7 +2823,7 @@ function renderCtxBar() {
   const bar = $('#ctxbar'); if (!bar) return;
   const pin = ctxFor(channel);
   if (!pin) { bar.hidden = true; bar._sig = ''; return; }
-  const text = docCache.get(pin.doc);
+  const text = docCache.get(`${pin.doc}|context`);
   if (text === undefined) ctxDoc(pin.doc).then(() => renderCtxBar(), () => {});
   const toks = text === undefined ? null : estTokens(text.length), warn = toks !== null && toks > CTX_TOKENS * CTX_WARN;
   const sig = JSON.stringify([pin.doc, pin.title, toks, channel]);
