@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -138,6 +139,18 @@ def clean_memory(raw: Any) -> dict:
             raise ValueError(f"{key} must be a whole number")
         out[key] = min(max(val, lo), hi)
     return out
+
+
+VISION_NAME = re.compile(r"(^|[^a-z0-9])vl([^a-z0-9]|$)|vision|llava|gemma-?3|pixtral|minicpm-v|gpt-4o|claude|gemini", re.I)
+
+
+def sees_images(device: dict, upstream_model: str, name: str = "") -> bool:
+    """Can this model read pictures? The computer's own list first (LM Studio says vlm), then the name."""
+    vm = device.get("vision") or {}
+    for key in (upstream_model, name):
+        if key and isinstance(vm.get(key), bool):
+            return vm[key]
+    return bool(VISION_NAME.search(upstream_model or name or ""))
 
 
 class NoRoute(Exception):
@@ -502,6 +515,49 @@ class Router:
         if exclude and all((d.get("id") in exclude) for d in online):
             raise NoRoute("Every online computer failed to answer." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
         raise NoRoute("No online computer can serve a model right now." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
+
+    async def resolve_vision(self, channel: "str | None" = None, force: bool = False, force_local: bool = False,
+                             exclude: "set[str] | None" = None) -> dict:
+        """Pick a model that can read pictures when the caller named none (batch import).
+        Order: favourites, then models loaded now, then the rest; only vision-capable ones on an online computer.
+        The result carries "auto_model" like resolve_auto."""
+        devices = await self._snapshot(force)
+        names = self.route_names()
+        for d in devices.values():
+            for m in d.get("models") or []:
+                if m not in names:
+                    names.append(m)
+        online = [d for d in devices.values() if d.get("state") == "online"]
+        if not online:
+            offline = sorted(d.get("name") or d.get("id") for d in devices.values())
+            raise NoRoute("No computer is online, so no vision model can answer." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
+        try:
+            favs = list(self.favs() or []) if self.favs else []
+        except Exception:
+            favs = []
+        loaded: set = set()
+        for d in online:
+            loaded.update(d.get("loaded") or [])
+        worst: "NoRoute | None" = None
+        tried: set = set()
+        for tier in ([m for m in favs if m in names], [m for m in names if m in loaded], names):
+            for name in tier:
+                if name in tried:
+                    continue
+                tried.add(name)
+                try:
+                    hit = await self._resolve_named(name, channel, False, force_local, exclude, devices=devices)
+                except NoRoute as exc:
+                    if exc.status == 403:
+                        worst = exc
+                    continue
+                if sees_images(hit["device"], hit["upstream_model"] or name, name):
+                    hit["auto_model"] = name
+                    return hit
+        if worst is not None:
+            raise NoRoute(str(worst), 403)
+        raise NoRoute("No model that can read images was found on an online computer. Load a vision model "
+                      "(for example a Qwen VL model), or pick one by name.", 404)
 
     async def _resolve_named(self, model: str | None, channel: str | None = None, force: bool = False,
                              force_local: bool = False, exclude: "set[str] | None" = None,

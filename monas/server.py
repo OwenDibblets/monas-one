@@ -26,6 +26,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from . import __version__
 from . import chatstore
 from . import discovery
+from .batch import BatchEngine, BatchError
 from .blobs import MAX_BLOB, BlobError
 from .chatstore import MAX_BODY, ChatError, ChatStore, norm_channel, sse_stream
 from .devices import DeviceRegistry, normalize_url
@@ -33,7 +34,7 @@ from . import memory as mem
 from .hub import (HubConfig, MEMORY_TIMEOUT_DEFAULT, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
                   machine_host_names, needs_auth, split_channel)
 from .parser import StreamSplitter, parse_reply
-from .tasks import TaskStore
+from .tasks import PROPOSAL_STATES, TaskError, TaskStore, parse_proposals
 from .updater import Updater
 from .upstream import Completion, NoVision, Upstream
 
@@ -205,6 +206,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     upstreams: dict = {}
     tasks = TaskStore(data_dir / "tasks.json")
     chats = ChatStore(data_dir / "chat")
+    tasks.on_change = lambda: chats._publish(None, chatstore.sse_event("tasks", {"n": time.time()}))   # other devices refetch /api/tasks
 
     def _favs() -> list:
         """Favourite model ids from the synced settings (the first choice when a request names no model)."""
@@ -215,6 +217,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return []
     router.favs = _favs
     running: set = set()
+    gen_jobs: dict = {}      # (channel id, reply id) -> the task writing that reply
+    gen_stopped: set = set()  # replies you stopped: they keep what was written and count as finished
     memory_breaker = {"until": 0.0}
 
     app = FastAPI(title="monas one", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
@@ -305,6 +309,54 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         job = asyncio.get_running_loop().create_task(run_task(task_id))
         running.add(job)
         job.add_done_callback(running.discard)
+
+
+    # ---- batch screenshot import: the same routing and upstream as chat, never the memory hook ----
+    async def batch_route(model: str, channel: "str | None", local_only: bool, exclude: "set | None" = None) -> dict:
+        force_local = bool(local_only) or hub.is_local_only(channel)
+        try:
+            if model:
+                return await router.resolve(model, channel, force_local=force_local, exclude=exclude)
+            return await router.resolve_vision(channel, force_local=force_local, exclude=exclude)
+        except NoRoute as exc:
+            raise BatchError(exc.status, str(exc))
+
+    async def batch_check(model: str, channel: "str | None", local_only: bool) -> None:
+        await batch_route(model, channel, local_only)
+
+    async def batch_call(messages: list, model: str, channel: "str | None", local_only: bool) -> dict:
+        req = {"messages": messages, "temperature": 0, "stream": False, "enable_thinking": False, "max_tokens": 6000}
+        exclude: set = set()
+        for attempt in (1, 2):
+            try:
+                hit = await router.resolve(model, channel, force_local=bool(local_only) or hub.is_local_only(channel), exclude=exclude) \
+                    if model else await router.resolve_vision(channel, force_local=bool(local_only) or hub.is_local_only(channel), exclude=exclude)
+            except NoRoute as exc:
+                raise BatchError(exc.status, str(exc))
+            req["model"] = hit.get("auto_model") or model
+            try:
+                comp = await upstream_for(hit).complete(req)
+                break
+            except Exception as exc:
+                if attempt == 1 and connect_failed(exc):
+                    logs.add("error", f"{hit['device']['name']}: could not connect; trying the next route")
+                    router.forget()
+                    exclude.add(hit["device"]["id"])
+                    continue
+                raise
+        _reasoning, content, _calls = _resolve(comp, None)
+        return {"text": content, "finish": comp.finish_reason, "model": req["model"], "device": hit["device"]["name"]}
+
+    batch = BatchEngine(data_dir / "batch", chats.blobs, batch_call, batch_check, chats.blob_refs, logs)
+    app.state.batch = batch
+
+    @app.on_event("startup")
+    async def _batch_resume():
+        batch.kick()          # a job that was running when the hub stopped continues with its next chunk
+
+    @app.on_event("shutdown")
+    async def _batch_stop():
+        await batch.shutdown()
 
     def _cross_site(request: Request) -> bool:
         """A browser page on another site is calling us (CSRF). Plain clients send neither header."""
@@ -712,13 +764,42 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     async def add_task(payload: dict):
         if payload.get("channel") is not None and not isinstance(payload.get("channel"), str):
             return _err(400, "channel must be a text value")
+        propose = flag_true(payload.get("propose"))
         try:
             t = tasks.create(payload.get("prompt"), payload.get("channel"), payload.get("model"),
-                             flag_true(payload.get("local_only")))
+                             flag_true(payload.get("local_only")), propose=propose,
+                             source=payload.get("source") if isinstance(payload.get("source"), str) else None)
         except ValueError as exc:
             return _err(400, str(exc))
-        start_task(t["id"])
+        if not propose:     # a proposal waits: only Approve then Start (both taps of yours) can run it
+            start_task(t["id"])
         return t
+
+    @app.exception_handler(TaskError)
+    async def task_error(request: Request, exc: TaskError):
+        return _err(exc.status, exc.message, "not_found" if exc.status == 404 else "conflict")
+
+    async def task_move(task_id: str, verb: str):
+        t, changed = tasks.move(task_id, verb)
+        if verb == "start" and changed:
+            start_task(task_id)
+        return t
+
+    @app.post("/api/tasks/{task_id}/approve")
+    async def approve_task(task_id: str):
+        return await task_move(task_id, "approve")
+
+    @app.post("/api/tasks/{task_id}/decline")
+    async def decline_task(task_id: str):
+        return await task_move(task_id, "decline")
+
+    @app.post("/api/tasks/{task_id}/dismiss")
+    async def dismiss_task(task_id: str):
+        return await task_move(task_id, "dismiss")
+
+    @app.post("/api/tasks/{task_id}/start")
+    async def start_approved_task(task_id: str):
+        return await task_move(task_id, "start")
 
     @app.post("/api/tasks/{task_id}/reply")
     async def reply_task(task_id: str, payload: dict):
@@ -730,6 +811,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return _err(400, "Write a reply first")
         if t["status"] == "running":
             return _err(409, "This task is still running", "busy")
+        if t["status"] in PROPOSAL_STATES:
+            return _err(409, f"This task is {t['status']}; approve and start it first", "conflict")
         tasks.add_message(task_id, "user", text)
         tasks.set_status(task_id, "running")
         start_task(task_id)
@@ -744,6 +827,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return _err(404, "No such task", "not_found")
         if t["status"] == "running":
             return _err(409, "This task is still running", "busy")
+        if t["status"] in PROPOSAL_STATES:
+            return _err(409, f"This task is {t['status']}; use approve, decline, start or dismiss", "conflict")
         return tasks.set_status(task_id, payload["status"])
 
     @app.delete("/api/tasks/{task_id}")
@@ -929,10 +1014,86 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
             "Cache-Control": "private, max-age=31536000, immutable", "Content-Disposition": "inline"})
 
+
+    # ---- batch screenshot import ----
+    @app.exception_handler(BatchError)
+    async def batch_error(request: Request, exc: BatchError):
+        return _err(exc.status, exc.message, exc.kind)
+
+    @app.post("/api/batch/jobs")
+    async def batch_create(request: Request):
+        return {"id": (await batch.create(await json_body(request)))["id"]}
+
+    @app.get("/api/batch/jobs")
+    async def batch_list():
+        return {"jobs": batch.listing()}
+
+    @app.get("/api/batch/jobs/{jid}")
+    async def batch_get(jid: str):
+        job = batch.get(jid)
+        return job if job else _err(404, "No such job", "not_found")
+
+    @app.post("/api/batch/jobs/{jid}/cancel")
+    async def batch_cancel(jid: str):
+        return batch.cancel(jid)
+
+    @app.delete("/api/batch/jobs/{jid}")
+    async def batch_delete(jid: str):
+        out = batch.delete(jid)
+        out["unpinned"] = chats.drop_ctx_for(jid)
+        return out
+
+    @app.get("/api/batch/docs/{jid}")
+    async def batch_doc(jid: str, download: str = ""):
+        text = batch.doc_text(jid)
+        if text is None:
+            return _err(404, "No such transcript", "not_found")
+        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+                   "Cache-Control": "no-store",
+                   "Content-Disposition": f'attachment; filename="transcript-{jid}.txt"' if flag_true(download) else "inline"}
+        return Response(text.encode("utf-8"), media_type="text/plain; charset=utf-8", headers=headers)
+
+    @app.delete("/api/chat/blob/{blob_id}")
+    async def blob_delete(blob_id: str):
+        res = chats.delete_blob(blob_id)
+        if res == "missing":
+            return _err(404, "No such image", "not_found")
+        if res == "in_use":
+            return _err(409, "A chat message still shows this image", "busy")
+        return {"ok": True, "deleted": 1}
+
+    @app.get("/api/chat/{ch}/context")
+    async def ctx_get(ch: str):
+        return {"context": chats.get_ctx(ch)}
+
+    @app.put("/api/chat/{ch}/context")
+    async def ctx_put(ch: str, request: Request):
+        body = await json_body(request)
+        if not batch.exists(body.get("doc") if isinstance(body.get("doc"), str) else ""):
+            raise ChatError(400, "That transcript does not exist")
+        return {"context": chats.put_ctx(ch, body), "rev": chats.rev}
+
+    @app.delete("/api/chat/{ch}/context")
+    async def ctx_delete(ch: str):
+        if not chats.del_ctx(ch):
+            return _err(404, "No context is pinned here", "not_found")
+        return {"ok": True, "rev": chats.rev}
+
     @app.put("/api/chat/{ch}/messages/{mid}")
     async def chat_put(ch: str, mid: str, request: Request):
         msg, created = chats.put(ch, mid, await json_body(request))
         return JSONResponse({"rev": msg["rev"], "msg": msg}, status_code=201 if created else 200)
+
+    @app.post("/api/chat/{ch}/messages/{mid}/stop")
+    async def chat_stop(ch: str, mid: str):
+        """The Stop button: end a reply the hub is writing. What was written stays; nothing is marked failed."""
+        key = (norm_channel(ch), mid)
+        job = gen_jobs.get(key)
+        if job is None or job.done():
+            return {"stopped": False}
+        gen_stopped.add(key)
+        job.cancel()
+        return {"stopped": True}
 
     @app.patch("/api/chat/{ch}/messages/{mid}")
     async def chat_patch(ch: str, mid: str, request: Request):
@@ -1106,11 +1267,17 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                                 if not reader["gone"]:
                                     out_q.put_nowait(as_chunk(kind, text))
                         except asyncio.CancelledError:
-                            try:
-                                chats.gen_finish(chan_id, msg_id, "failed", "The hub stopped before this reply finished")
-                            except Exception:
-                                chats.gen_release(chan_id, msg_id)
-                            raise
+                            if (chan_id, msg_id) in gen_stopped:     # the Stop button: keep the text so far, no error
+                                status, error = "done", None
+                                task = asyncio.current_task()
+                                if task is not None and hasattr(task, "uncancel"):
+                                    task.uncancel()
+                            else:
+                                try:
+                                    chats.gen_finish(chan_id, msg_id, "failed", "The hub stopped before this reply finished")
+                                except Exception:
+                                    chats.gen_release(chan_id, msg_id)
+                                raise
                         except Exception as exc:
                             logs.add("error", f"reply {msg_id[-6:]}: {exc.__class__.__name__}: {exc}")
                             status, error = "failed", f"{exc.__class__.__name__}: {exc}"
@@ -1120,6 +1287,13 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                             if status:
                                 tps = (timings or {}).get("gen_tps")
                                 chats.gen_finish(chan_id, msg_id, status, error, tps, timings)
+                                if status == "done":
+                                    try:
+                                        for text in parse_proposals((chats.get(chan_id, msg_id) or {}).get("content", "")):
+                                            tasks.create(text, chan_id if chan_id != "_all" else None, None, force_local,
+                                                         propose=True, source="reply")   # a reply can only propose
+                                    except Exception as exc:
+                                        logs.add("error", f"task proposals: {exc.__class__.__name__}")
                             else:
                                 chats.gen_release(chan_id, msg_id)   # cleared or deleted mid-reply: nothing to finish
                         except Exception as exc:
@@ -1135,7 +1309,14 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
                 job = asyncio.get_running_loop().create_task(write_reply())
                 running.add(job)
-                job.add_done_callback(running.discard)
+                gen_jobs[(chan_id, msg_id)] = job
+
+                def _gen_done(t, key=(chan_id, msg_id)):
+                    running.discard(t)
+                    if gen_jobs.get(key) is t:
+                        del gen_jobs[key]
+                    gen_stopped.discard(key)
+                job.add_done_callback(_gen_done)
 
                 async def from_queue():
                     try:
