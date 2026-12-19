@@ -5,11 +5,34 @@ The hub returns the engine's raw text to the parser, so tool calls an engine fai
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 from typing import AsyncIterator
 
 import httpx
+
+DRAIN_AFTER_DONE = 0.5   # seconds to keep reading after [DONE] before closing a connection that stays open
+
+
+VISION_WORDS = re.compile(r"image|vision|multimodal|multi-modal|vlm|visual", re.I)
+
+
+class NoVision(Exception):
+    """The engine refused a request that carried pictures because the model cannot read them."""
+
+
+def has_images(request: dict) -> bool:
+    for m in request.get("messages") or []:
+        c = m.get("content") if isinstance(m, dict) else None
+        if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") in ("image_url", "image") for p in c):
+            return True
+    return False
+
+
+def _vision_refusal(request: dict, status: int, text: str) -> bool:
+    return status in (400, 415, 422) and has_images(request) and bool(VISION_WORDS.search(text[:4000]))
 
 
 @dataclass
@@ -29,7 +52,9 @@ class Upstream:
                  headers: dict | None = None, transport: "httpx.AsyncBaseTransport | None" = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
-        self.client = httpx.AsyncClient(timeout=timeout, headers=headers or None, transport=transport)
+        # identity: the hub never needs the engine to compress, and a compressed SSE stream would be buffered.
+        merged = {"Accept-Encoding": "identity", **(headers or {})}
+        self.client = httpx.AsyncClient(timeout=timeout, headers=merged, transport=transport)
         self.last_stats: dict | None = None
 
     async def close(self) -> None:
@@ -37,6 +62,11 @@ class Upstream:
             await self.client.aclose()
         except Exception:
             pass
+
+    async def warm(self) -> None:
+        """A cheap GET through the pooled client, so the next chat request finds an open connection."""
+        r = await self.client.get(f"{self.base_url}/models", timeout=5.0)
+        await r.aread()
 
     def _body(self, request: dict, stream: bool) -> dict:
         body = dict(request)
@@ -50,6 +80,8 @@ class Upstream:
 
     async def complete(self, request: dict) -> Completion:
         r = await self.client.post(f"{self.base_url}/chat/completions", json=self._body(request, False))
+        if _vision_refusal(request, r.status_code, r.text):
+            raise NoVision("This model can't read images")
         r.raise_for_status()
         data = r.json()
         choice = data["choices"][0]
@@ -67,13 +99,20 @@ class Upstream:
 
     async def stream_text(self, request: dict) -> AsyncIterator[str]:
         async with self.client.stream("POST", f"{self.base_url}/chat/completions", json=self._body(request, True)) as r:
+            if r.status_code in (400, 415, 422) and has_images(request):
+                body = (await r.aread()).decode("utf-8", "replace")
+                if _vision_refusal(request, r.status_code, body):
+                    raise NoVision("This model can't read images")
             r.raise_for_status()
-            async for line in r.aiter_lines():
+            drain = False   # after [DONE], read to EOF only briefly so the connection can go back to the pool
+            lines = r.aiter_lines()
+            async for line in lines:
                 if not line.startswith("data:"):
                     continue
                 payload = line[5:].strip()
                 if payload == "[DONE]":
-                    return
+                    drain = True
+                    break
                 try:
                     data = json.loads(payload)
                 except ValueError:
@@ -88,3 +127,11 @@ class Upstream:
                     continue
                 if delta.get("content"):
                     yield delta["content"]
+            if drain:
+                async def _eof():
+                    async for _ in lines:
+                        pass
+                try:
+                    await asyncio.wait_for(_eof(), DRAIN_AFTER_DONE)
+                except (asyncio.TimeoutError, httpx.HTTPError):
+                    pass   # a keep-alive engine that never closes: let the context manager close it

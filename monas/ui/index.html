@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/ui/brand/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/ui/brand/favicon-32.png">
 <link rel="apple-touch-icon" href="/ui/brand/app-icon-180.png">
 <link rel="manifest" href="/ui/brand/manifest.webmanifest">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/manrope-400.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/manrope-700.woff2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="monas">
 <title>monas one</title>
@@ -41,13 +43,17 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   *, *::before, *::after { border-radius: 0; }
-  html { height: 100%; }
+  html { height: 100%; overflow: hidden; }
   html, body { margin: 0; background: var(--bg); color: var(--text); overscroll-behavior: none; touch-action: pan-y pinch-zoom; }
-  body { height: 100vh; height: var(--vvh, 100dvh); overflow: hidden; font: 400 16px/1.6 var(--sans); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  /* the app shell is pinned to the visual viewport: the page itself never scrolls (so nothing rubber-bands behind the keyboard)
+     and fitViewport() sets --vvh / --vvt to follow the keyboard */
+  body { position: fixed; left: 0; right: 0; top: 0; height: 100vh; height: var(--vvh, 100dvh); transform: translate3d(0, var(--vvt, 0px), 0); overflow: hidden; overscroll-behavior: none; font: 400 16px/1.6 var(--sans); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
   a { color: var(--text); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   h2, h3, .heading { font-family: var(--sans); font-weight: 700; letter-spacing: -.02em; }
   .mono, .stats, .chip select, #logs, .tmeta .m { font-family: var(--mono); letter-spacing: .04em; }
   button { font-family: inherit; }
+  button, a, label, select, summary, [role=button], .chip, .nav, .round { touch-action: manipulation; }
+  input, textarea, select { -webkit-text-size-adjust: 100%; }
   :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
@@ -89,19 +95,19 @@
   .gh .grow { flex: 1; }
 
   /* tab bar: a flat bar, one gray line under the active tab */
-  #dock { position: fixed; left: var(--safe-l); right: var(--safe-r); bottom: calc(var(--s4) + var(--safe-b)); display: flex; justify-content: center; gap: var(--s2); z-index: 4; pointer-events: none; touch-action: pan-y; }
+  #dock { --dock-h: 56px; --dock-w: 64px; position: fixed; left: var(--safe-l); right: var(--safe-r); bottom: calc(var(--s4) + var(--safe-b)); display: flex; justify-content: center; align-items: stretch; gap: var(--s2); z-index: 4; pointer-events: none; touch-action: pan-y; }
   #dock > * { pointer-events: auto; }
-  #tabs { position: relative; display: flex; padding: var(--s1); gap: 2px; background: var(--bg); border: 1px solid var(--line); }
-  #tabs button { position: relative; border: 0; background: none; color: var(--muted); font: 700 14px var(--sans); letter-spacing: -.02em; padding: var(--s3) var(--s4); min-height: var(--tap); min-width: var(--tap); cursor: pointer; transition: color .2s; }
+  #tabs { position: relative; display: flex; align-items: stretch; height: var(--dock-h); padding: var(--s1); gap: 2px; background: var(--bg); border: 1px solid var(--line); }
+  #tabs button { position: relative; display: flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--muted); font: 700 14px/1 var(--sans); letter-spacing: -.02em; padding: 0 var(--s2); width: var(--dock-w); min-height: 0; cursor: pointer; transition: color .2s; touch-action: manipulation; }
   #tabs button.on { color: var(--text); }
-  #tabline { position: absolute; bottom: 5px; left: 0; height: 2px; width: 20px; background: var(--gray); transform: translateX(0); transition: transform .32s var(--ease), width .32s var(--ease), opacity .2s; pointer-events: none; opacity: 0; }
+  #tabline { position: absolute; bottom: 4px; left: 0; height: 2px; width: 20px; background: var(--gray); transform: translateX(0); transition: transform .32s var(--ease), width .32s var(--ease), opacity .2s; pointer-events: none; opacity: 0; }
   body.drawer #tabline { opacity: 0 !important; }
-  #compbtn { position: relative; width: 52px; height: 52px; min-width: var(--tap); border: 1px solid var(--line); background: var(--bg); color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; transition: color .2s; }
+  #compbtn { position: relative; width: var(--dock-w); height: var(--dock-h); min-width: 0; min-height: 0; touch-action: manipulation; border: 1px solid var(--line); background: var(--bg); color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; transition: color .2s; }
   #compbtn.on { color: var(--text); }
-  #compbtn::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 9px; height: 2px; background: var(--gray); transform: scaleX(0); transition: transform .3s var(--ease); }
+  #compbtn::after { content: ""; position: absolute; left: 50%; width: 32px; margin-left: -16px; bottom: 4px; height: 2px; background: var(--gray); transform: scaleX(0); transition: transform .3s var(--ease); }
   #compbtn.on::after { transform: none; }
   body.drawer #compbtn::after { transform: scaleX(0); }
-  #compbtn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  #compbtn svg { display: block; width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
 
   /* rows, lists: hairlines, not boxes */
   .card { background: var(--bg); border: 1px solid var(--line); padding: var(--s4); }
@@ -190,7 +196,7 @@
   .inline::before { content: ""; width: 14px; height: 2px; background: var(--muted); flex: none; }
 
   /* chat */
-  #log { flex: 1; overflow: auto; padding: var(--s2) var(--pr) var(--s4) var(--pl); scroll-behavior: smooth; touch-action: pan-y pinch-zoom; }
+  #log { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: var(--s2) var(--pr) var(--s4) var(--pl); scroll-behavior: smooth; touch-action: pan-y pinch-zoom; }
   #log .col { display: flex; flex-direction: column; gap: var(--s6); min-height: 100%; }
   .welcome { margin: auto; text-align: center; color: var(--muted); max-width: 340px; padding: var(--s7) 0 var(--s8); font-size: 16px; }
   .welcome .mark { display: block; margin: 0 auto var(--s5); width: 64px; }
@@ -218,6 +224,33 @@
   .stats { font: 400 11px var(--mono); margin-top: var(--s2); color: var(--muted); letter-spacing: .04em; opacity: .7; }
   .msg .err { font-weight: 400; color: var(--text); padding-left: var(--s3); border-left: 2px solid var(--text); margin-top: var(--s2); }
 
+  /* pictures: square, 1px line, no rounding */
+  .imgs { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: flex-end; margin-bottom: var(--s2); max-width: 100%; }
+  .msg:not(.user) .imgs { justify-content: flex-start; }
+  .mimg { width: 120px; height: 120px; padding: 0; border: 1px solid var(--line); background: none; cursor: zoom-in; position: relative; display: block; overflow: hidden; }
+  .mimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mimg:not(:has(img[src])) { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7px); }
+  .mimg.bad img { display: none; }
+  .mimg.bad::after { content: "UNAVAILABLE"; position: absolute; inset: 0; display: grid; place-items: center; font: 400 11px var(--mono); letter-spacing: .12em; color: var(--muted); background: var(--bg); }
+  .msg.notext > .body { display: none; }
+  .msg.notext > .imgs { margin-bottom: 0; }
+  #lightbox { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: grid; place-items: center; padding: var(--s5); cursor: zoom-out; }
+  #lightbox[hidden] { display: none; }
+  #lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border: 1px solid var(--line); }
+  #lightbox button { position: absolute; top: calc(var(--s3) + var(--safe-t)); right: var(--s3); }
+  #thumbs { display: flex; gap: var(--s2); flex-wrap: wrap; padding: var(--s2) var(--s2) 0; }
+  #thumbs:empty { display: none; }
+  .th { position: relative; width: 56px; height: 56px; border: 1px solid var(--line); flex: none; }
+  .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thx { position: absolute; top: -1px; right: -1px; width: 22px; height: 22px; padding: 0; border: 1px solid var(--text); background: var(--bg); color: var(--text); display: grid; place-items: center; cursor: pointer; }
+  .thx::before { content: ""; position: absolute; inset: -10px; }
+  .thx svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .thx:active { background: var(--text); color: var(--bg); }
+  #composerwrap.drop .composer { border-color: var(--text); border-style: dashed; }
+  .chipimg, .mimgs { font: 400 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 0 4px; line-height: 14px; margin-left: 6px; flex: none; }
+  .mimgs { font-style: normal; margin-left: 8px; }
+  @media (max-width: 819px) { .mimg { width: 96px; height: 96px; } .th { width: 52px; height: 52px; } }
+
   /* composer: one object. text on top, quiet chips below, a line while it works */
   #composerwrap { flex: none; padding: var(--s2) max(var(--s4), var(--safe-r)) calc(88px + var(--safe-b)) max(var(--s4), var(--safe-l)); background: var(--bg); }
   .composer { position: relative; background: var(--bg); border: 1px solid var(--line); padding: 6px 6px 4px; transition: border-color .2s; overflow: hidden; }
@@ -237,16 +270,17 @@
   .chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; background: none; color: var(--muted); font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; max-width: 56vw; position: relative; transition: color .15s; }
   @media (hover: hover) { .chip:hover { color: var(--text); } }
   .chip::before { content: ""; width: 6px; height: 6px; border: 1px solid var(--muted); flex: none; transition: background .2s, border-color .2s; }
-  label.chip::before { display: none; }
+  .chipmodel::before { display: none; }
   .chip.on { color: var(--text); }
   .chip.on::before { background: var(--text); border-color: var(--text); }
   .chip:disabled { cursor: default; }
   select option, select optgroup { background: var(--bg); color: var(--text); }
+  .chipmodel { font-weight: 400; text-align: left; }
   .chip select { background: none; border: 0; padding: 0 14px 0 0; height: 100%; font: 400 12px var(--mono); letter-spacing: .04em; text-transform: none; color: inherit; max-width: 40vw; appearance: none; -webkit-appearance: none; cursor: pointer; text-overflow: ellipsis; }
-  label.chip::after { content: ""; position: absolute; right: 12px; top: 50%; margin-top: -4px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); pointer-events: none; }
+  .chipmodel::after { content: ""; position: absolute; right: 12px; top: 50%; margin-top: -4px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); pointer-events: none; }
   .chip select:focus { outline: 0; }
-  .chipval { display: none; }
-  @media (min-width: 820px) { .chip select { max-width: 230px; } } label.chip::after { pointer-events: none; }
+  .chipval { display: block; font: 400 12px var(--mono); letter-spacing: .04em; text-transform: none; padding-right: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+  @media (min-width: 820px) { .chip select { max-width: 230px; } } .chipmodel::after { pointer-events: none; }
   .chip select option { font: 400 14px var(--mono); letter-spacing: .04em; }
   .chip:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }
 
@@ -472,12 +506,39 @@
   dialog.sheet .acts .btn { min-height: var(--tap); }
   @media (min-width: 820px) { dialog.sheet { margin: auto; border-bottom: 1px solid var(--line); padding-top: var(--s5); } dialog.sheet .grip { display: none; } }
 
+  /* model picker sheet: Auto, favorites, then the rest behind one row */
+  dialog.msheet { max-height: min(calc(100% - var(--kb) - var(--safe-t)), 640px); }
+  dialog.msheet h3 { margin-bottom: var(--s1); }
+  dialog.msheet p.sub { margin: 0 0 var(--s3); font-size: 13px; }
+  .mlist { display: flex; flex-direction: column; margin: 0 calc(-1 * var(--s2)); }
+  .mrow2 { display: flex; align-items: stretch; border-top: 1px solid var(--line); }
+  .mrow2:first-child { border-top: 0; }
+  .mpick { flex: 1; min-width: 0; min-height: 52px; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: var(--s2) var(--s2) var(--s2) calc(var(--s2) + 16px); border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; position: relative; font: inherit; }
+  .mpick::before { content: ""; position: absolute; left: var(--s2); top: 50%; margin-top: -3px; width: 6px; height: 6px; border: 1px solid var(--muted); }
+  .mrow2.sel .mpick::before { background: var(--text); border-color: var(--text); }
+  .mpick .mname { font: 400 14px var(--mono); letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mpick .mtags { font: 400 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); display: flex; gap: var(--s2); align-items: center; }
+  .mpick .mtags:empty { display: none; }
+  .mpick .mtags .tagimg { border: 1px solid var(--line); padding: 0 4px; line-height: 14px; font-size: 10px; }
+  .mstar { flex: none; width: 52px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .mstar svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .mstar.on { color: var(--text); } .mstar.on svg { fill: currentColor; }
+  @media (hover: hover) { .mpick:hover, .mstar:hover { background: color-mix(in srgb, var(--text) 6%, transparent); } }
+  .mpick:active, .mstar:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
+  .mmore { min-height: 52px; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: none; color: var(--text); font: 700 14px var(--sans); letter-spacing: -.02em; text-align: left; padding: 0 var(--s2) 0 calc(var(--s2) + 16px); display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+  .mmore .mv { font: 400 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-right: var(--s2); }
+  .mhead { font: 400 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: var(--s4) calc(var(--s2) + 16px) var(--s1); }
+
   /* soft keyboard: the dock steps aside and the bars sit right above the keys */
-  body.typing #dock { display: none; }
-  body.typing #composerwrap { padding-bottom: calc(var(--s2) + var(--safe-b)); }
-  body.typing .tfoot { padding-bottom: calc(var(--s3) + var(--safe-b)); }
-  body.typing .view:not(#chat) { padding-bottom: var(--s5); }
-  body.typing #tlist { padding-bottom: var(--s5); }
+  /* body.kb is set by fitViewport() only while the on-screen keyboard is really up (the visual viewport shrank). The dock leaves,
+     the home-indicator inset is gone (the keys cover it) and the composer keeps the small gap it has everywhere else,
+     so it sits right on the keys. The padding change lands in the same frame as the resize: nothing jumps when focusing. */
+  body.kb { --safe-b: 0px; }
+  body.kb #dock { display: none; }
+  body.kb #composerwrap { padding-bottom: var(--s2); }
+  body.kb .tfoot { padding-bottom: var(--s3); }
+  body.kb .view:not(#chat) { padding-bottom: var(--s5); }
+  body.kb #tlist { padding-bottom: var(--s5); }
   @media (pointer: coarse) {
     .btn, .btn.small, .flip, .chip, .check, .nav, .crow, details.fold > summary, .sidehead button { min-height: var(--tap); }
     .flip { min-width: var(--tap); padding-left: var(--s3); padding-right: var(--s3); display: inline-flex; align-items: center; justify-content: center; }
@@ -488,7 +549,7 @@
     .sidehead button { min-width: var(--tap); }
     .tcard .acts .btn { flex: 1 1 auto; }
     #chips { gap: var(--s1); }
-    label.chip::after { right: 14px; }
+    .chipmodel::after { right: 14px; }
   }
 
   /* phone: a calm, short type bar and no heading for Everything */
@@ -508,18 +569,18 @@
     .chip::before { width: 5px; height: 5px; }
     .chip select, .chip select option { font-size: 16px; }
     /* iOS zooms into any field under 16px: the real select stays 16px but invisible, a small label shows its value */
-    label.chip { position: relative; }
-    label.chip select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; }
+    .chipmodel { position: relative; }
+    .chipmodel select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; }
     .chipval { display: block; font: 400 11px var(--mono); letter-spacing: .02em; text-transform: none; padding-right: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    label.chip::after { right: 8px; margin-top: -3px; width: 4px; height: 4px; }
-    label.chip { flex: 1 1 56px; min-width: 56px; justify-content: flex-start; }
-    label.chip select { width: 100%; max-width: none; }
+    .chipmodel::after { right: 8px; margin-top: -3px; width: 4px; height: 4px; }
+    .chipmodel { flex: 1 1 56px; min-width: 56px; justify-content: flex-start; }
+    .chipmodel select { width: 100%; max-width: none; }
     #localchip { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; line-height: 30px; }
     #localchip::before { display: inline-block; vertical-align: 1px; margin-right: 6px; }
     #thinkchip { flex: none; }
     #localchip .lk { display: none; }
     #chips .chip { position: relative; }
-    #chips .chip:not(label)::after { content: ""; position: absolute; inset: -2px 0; }
+    #chips .chip:not(.chipmodel)::after { content: ""; position: absolute; inset: -2px 0; }
     #toast { bottom: auto; top: calc(56px + var(--safe-t)); transform: translateX(-50%) translateY(-6px); font-size: 13px; padding: var(--s2) var(--s4); }
     #toast.show { transform: translateX(-50%); }
   }
@@ -703,6 +764,7 @@
   <div id="sidechans"></div>
   <div id="sidefoot"></div>
 </aside>
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Image" hidden><button class="round" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><img alt=""></div>
 <div id="center">
 
 
@@ -712,13 +774,17 @@
     <div id="log"><div class="col" id="thread"></div></div>
     <div id="composerwrap"><div class="col">
       <div class="composer">
+        <div id="thumbs" aria-label="Attached images"></div>
         <div id="bar">
-          <textarea id="input" rows="1" placeholder="Message monas"></textarea>
+          <button class="round" id="attach" type="button" aria-label="Attach images" title="Attach images"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/><path d="M3 16l5-5 4 4 3-3 6 6M15 8.5h2"/></svg></button>
+          <input type="file" id="imgfile" accept="image/*" multiple hidden>
+          <textarea id="input" name="monas-compose" rows="1" placeholder="Write to monas" aria-label="Write to monas" enterkeyhint="send" inputmode="text" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" data-form-type="other" data-lpignore="true" data-1p-ignore></textarea>
           <button class="round" id="mic" aria-label="Dictate"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v2"/></svg></button>
           <button class="round" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
         <div id="chips">
-          <label class="chip" title="Model"><select id="modelpick" aria-label="Model"></select><span class="chipval" id="modelval"></span></label>
+          <button class="chip chipmodel" id="modelbtn" type="button" title="Choose a model" aria-haspopup="dialog" aria-label="Model"><span class="chipval" id="modelval"></span><span class="chipimg" id="modelimg" hidden>IMAGES</span></button>
+          <select id="modelpick" hidden aria-hidden="true" tabindex="-1"></select>
           <button class="chip" id="localchip" title="Never use a cloud model for this message">local only</button>
           <button class="chip on" id="thinkchip" title="Let the model think first">thinking</button>
         </div>
@@ -804,6 +870,12 @@
         <button class="btn small" id="tokmake">New token</button><button class="btn small bad" id="tokoff">Remove</button></div>
       <p class="help">Without one, anyone on your tailnet can use this hub. With one, other devices have to send it. This window never needs it.</p></div></div>
 
+    <div class="set"><h3>Sync</h3><div>
+      <div class="kv" style="flex-wrap:wrap;gap:var(--s2) var(--s3)"><span class="tag" id="syncstate">Syncing</span><span class="v" id="syncdetail" style="flex:1 1 auto;min-width:60px;white-space:nowrap"></span>
+        <span style="display:flex;gap:var(--s2);flex-wrap:wrap;width:100%"><button class="btn small" id="syncnow">Sync now</button><button class="btn small bad" id="syncclear">Clear this chat</button></span></div>
+      <p class="help">Chats and the model, local only and thinking settings live on the hub, so every device shows the same thing. Messages written offline wait here and send when the hub answers.</p>
+      <p class="help" id="syncwarn" style="display:none;color:var(--bad)">No access token is set, so any device on your tailnet can read all of your chats. Set one above.</p></div></div>
+
     <div class="set"><h3>Updates</h3><div id="updblock">
       <div class="upstate" id="upstate">Checking…</div>
       <div id="upnotes"></div>
@@ -880,7 +952,7 @@ const askToken = () => (tokenAsk ||= dialog({ title: 'Access token', text: 'This
 window.fetch = async (input, init = {}) => {
   const withAuth = () => { const h = new Headers(init.headers || {}); const t = getToken(); if (t) h.set('Authorization', `Bearer ${t}`); return { ...init, headers: h }; };
   let r;
-  try { r = await rawFetch(input, withAuth()); } catch (e) { setNet(false, navigator.onLine === false ? 'This device is offline.' : ''); throw e; }
+  try { r = await rawFetch(input, withAuth()); } catch (e) { if (e && e.name === 'AbortError') throw e; setNet(false, navigator.onLine === false ? 'This device is offline.' : ''); throw e; }
   setNet(true);
   if (r.status === 401) {
     const t = await askToken();
@@ -1064,7 +1136,43 @@ let statusErr = '';
 async function loadStatus() { try { status = await api('/api/status'); statusErr = ''; } catch (e) { status = null; statusErr = e.message; } }
 let hub = { routes: [], channels: [], has_token: false }; let devices = []; let modelIds = [];
 let hubLoaded = false, devState = 'loading', devErr = '';
-async function loadHubData() {
+/* One request for status, hub, computers, models and tasks (older hubs have no /api/boot: then the separate calls run).
+   The browser revalidates it by ETag on its own, so an unchanged poll costs a 304. The last answer is kept in
+   localStorage and painted at once on the next visit. */
+let bootMissing = false;
+async function loadBoot() {
+  if (bootMissing) return false;
+  let d;
+  try { d = await api('/api/boot'); }
+  catch (e) { if (missing(e)) bootMissing = true; return false; }
+  if (!d || !d.hub || !Array.isArray(d.devices)) return false;
+  status = d.status || null; statusErr = '';
+  hub = d.hub; hub.channels ||= []; hub.routes ||= []; hubLoaded = true;
+  devices = d.devices; devState = 'ok'; devErr = '';
+  modelIds = ((d.models || {}).data || []).map(m => m.id);
+  if (Array.isArray(d.tasks)) { tasks = d.tasks; tasksState = 'ok'; tasksErr = ''; }
+  store.set('monas.boot', JSON.stringify({ hub, devices, modelIds, tasks }));
+  return true;
+}
+function paintCached() {
+  const c = store.json('monas.boot', null);
+  if (!c || !c.hub || !Array.isArray(c.devices)) return;
+  hub = c.hub; hub.channels ||= []; hub.routes ||= []; hubLoaded = true;
+  devices = c.devices; devState = 'ok'; modelIds = c.modelIds || [];
+  if (Array.isArray(c.tasks)) { tasks = c.tasks; tasksState = 'ok'; }
+  renderChips(); renderDrawer(); updateTitle(); renderStatus(); renderTasks();
+}
+let bootSig = '';
+async function loadHubData(quiet) {   // quiet: a background poll, which must not rebuild the model picker or drawer unless something changed
+  if (await loadBoot()) {
+    if (channel && hub.channels.length && !hub.channels.some(c => c.name === channel)) setChannel('');
+    const sig = JSON.stringify([hub, devices, modelIds, channel, modelChoice]);
+    if (!quiet || (sig !== bootSig && !document.body.classList.contains('drawer'))) { bootSig = sig; renderChips(); renderDrawer(); updateTitle(); }
+    renderStatus(); renderTasks();
+    if (!tasksTimer && (tasks.some(t => t.status === 'running') || openTaskId)) loadTasks();
+    if (!thread().length) renderThread();
+    return;
+  }
   try { hub = await api('/api/hub'); hub.channels ||= []; hub.routes ||= []; hubLoaded = true; } catch (e) { hubLoaded = true; }
   try { devices = (await api('/api/devices')).devices || []; devState = 'ok'; devErr = ''; } catch (e) { devErr = e.message; devState = devices.length ? 'ok' : 'error'; }
   try { modelIds = (await api('/v1/models')).data.map(m => m.id); } catch (_) { modelIds = []; }
@@ -1107,7 +1215,8 @@ function renderDrawer() {
 }
 const loadedIds = () => new Set(devices.flatMap(d => d.loaded || []));
 const hasLoadInfo = () => devices.some(d => Array.isArray(d.loaded));
-const modelOptions = (selected, blank) => [el('option', { value: '' }, blank), ...modelIds.map(id => { const o = el('option', { value: id }, id + (hasLoadInfo() && devices.some(d => (d.models || []).includes(id)) ? (loadedIds().has(id) ? '  ·  loaded' : '  ·  loads when used') : '')); if (id === selected) o.selected = true; return o; })];
+const loadState = (id) => hasLoadInfo() && devices.some(d => (d.models || []).includes(id)) ? (loadedIds().has(id) ? 'loaded' : 'loads when used') : '';
+const modelOptions = (selected, blank) => [el('option', { value: '' }, blank), ...modelIds.map(id => { const ls = loadState(id); const o = el('option', { value: id }, id + (ls ? '  ·  ' + ls : '') + (modelSeesImages(id) ? '  ·  IMAGES' : '')); if (id === selected) o.selected = true; return o; })];
 async function saveChannel(name, local_only, model, memory = false) {
   try { await api(`/api/hub/channels/${encodeURIComponent(name)}`, { method: 'PUT', body: { local_only: !!local_only || !!memory, model: model || null, memory: !!memory } }); await loadHubData(); }
   catch (e) { toast(e.message); }
@@ -1174,6 +1283,7 @@ function renderChips() {
   modelChoice = store.get('monas.model', '');
   const auto = ch?.model ? `auto · ${ch.model}` : 'auto';
   $('#modelpick').replaceChildren(...modelOptions(modelChoice, auto)); syncModelVal();
+  if (document.querySelector('dialog.msheet[open]')) document.querySelector('dialog.msheet[open]')._paint?.();
   const lc = $('#localchip');
   const locked = !!ch?.local_only || !!ch?.memory;
   lc.classList.toggle('on', effectiveLocal());
@@ -1181,10 +1291,60 @@ function renderChips() {
   lc.disabled = locked;
   $('#thinkchip').classList.toggle('on', thinking);
 }
-$('#modelpick').addEventListener('change', e => { modelChoice = e.target.value; store.set('monas.model', modelChoice); syncModelVal(); });
-function syncModelVal() { const o = $('#modelpick').selectedOptions[0]; $('#modelval').textContent = o ? o.textContent.split('  ·  ')[0] : ''; }
-$('#localchip').addEventListener('click', () => { localOnly = !localOnly; store.set('monas.local', localOnly ? '1' : '0'); renderChips(); });
-$('#thinkchip').addEventListener('click', () => { thinking = !thinking; store.set('monas.think', thinking ? '1' : '0'); renderChips(); });
+/* ---- model picker: a chip that opens a sheet. Favorites first, "Show all N models" for the rest. Favorites sync as the `favs` setting. ---- */
+const favList = () => { const v = store.json('monas.favs', []); return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x).slice(0, 64) : []; };
+function setFavs(list) { const v = JSON.stringify([...new Set(list)].slice(0, 64)); store.set('monas.favs', v); syncPref('favs', v); }
+function chooseModel(id) { modelChoice = id; store.set('monas.model', id); const pick = $('#modelpick'); pick.value = id; if (pick.value !== id) renderChips(); syncModelVal(); syncPref('model', id); }
+function syncModelVal() {
+  const ch = chanObj(); const shown = modelChoice || (ch?.model ? `auto · ${ch.model}` : 'auto');
+  $('#modelval').textContent = shown; $('#modelimg').hidden = !(modelChoice && modelSeesImages(modelChoice));
+  $('#modelbtn').setAttribute('aria-label', 'Model: ' + shown);
+}
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 6.1 6.6.7-4.9 4.5 1.4 6.5L12 17.2 6.1 20.6l1.4-6.5-4.9-4.5 6.6-.7z"/></svg>';
+function openModelSheet() {
+  if (document.querySelector('dialog.msheet')) return;
+  const d = document.createElement('dialog'); d.className = 'sheet msheet'; d.setAttribute('aria-labelledby', 'msheet-t');
+  const list = el('div', { class: 'mlist', role: 'listbox', 'aria-label': 'Models' });
+  let showAll = !favList().some(id => modelIds.includes(id));   // starting from none: keep the full list open while you star, so the first star does not hide the rest
+  const toggleFav = (id) => { const f = favList(); setFavs(f.includes(id) ? f.filter(x => x !== id) : [id, ...f]); paint(id); };
+  const row = (id, label, starred) => {
+    const ls = id ? loadState(id) : '', online = !id || modelIds.includes(id);
+    const tags = el('span', { class: 'mtags' }, ls && online ? ls : '', id && !online ? 'offline' : '', id && online && modelSeesImages(id) ? el('span', { class: 'tagimg' }, 'IMAGES') : '');
+    return el('div', { class: 'mrow2' + (id === modelChoice ? ' sel' : '') },
+      el('button', { class: 'mpick', type: 'button', role: 'option', 'aria-selected': String(id === modelChoice), 'data-id': id, onclick: () => { chooseModel(id); d.close(); } }, el('span', { class: 'mname' }, label), tags),
+      id ? (() => { const b = el('button', { class: 'mstar' + (starred ? ' on' : ''), type: 'button', 'aria-pressed': String(starred), 'aria-label': (starred ? 'Remove from favorites: ' : 'Add to favorites: ') + id, 'data-star': id, onclick: () => toggleFav(id) }); b.innerHTML = STAR_SVG; return b; })() : '');
+  };
+  function paint(focusStar) {
+    const ch = chanObj(), fav = favList(), live = fav.filter(id => modelIds.includes(id));
+    const rows = [row('', ch?.model ? `auto · ${ch.model}` : 'auto', false)];
+    const shown = new Set();
+    const add = (id) => { if (shown.has(id)) return; shown.add(id); rows.push(row(id, id, fav.includes(id))); };
+    if (!live.length) { modelIds.forEach(add); }           // nothing favorited: show everything
+    else {
+      live.forEach(add);
+      if (modelChoice) add(modelChoice);                    // the model in use always shows, favorite or not
+      const rest = modelIds.filter(id => !shown.has(id));
+      if (rest.length) {
+        if (!showAll) rows.push(el('button', { class: 'mmore', type: 'button', id: 'mshowall', onclick: () => { showAll = true; paint(); } }, `Show all ${modelIds.length} models`, el('span', { class: 'mv' }, `+${rest.length}`)));
+        else { rows.push(el('div', { class: 'mhead' }, 'All models')); rest.forEach(add); }
+      }
+    }
+    if (modelChoice && !shown.has(modelChoice)) add(modelChoice);
+    const top = d.scrollTop; list.replaceChildren(...rows); d.scrollTop = top;
+    if (focusStar) list.querySelector(`[data-star="${CSS.escape(focusStar)}"]`)?.focus({ preventScroll: true });
+  }
+  d._paint = () => paint();
+  const sub = el('p', { class: 'sub' }, 'Star the ones you use. Auto picks a favorite, then whatever is already loaded.');
+  d.append(el('div', { class: 'grip', 'aria-hidden': 'true' }), el('h3', { id: 'msheet-t' }, 'Model'), sub, list);
+  d.addEventListener('close', () => { d.remove(); $('#modelbtn').focus({ preventScroll: true }); });
+  d.addEventListener('click', (e) => { const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
+  paint();
+  document.body.append(d); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  (list.querySelector('.mrow2.sel .mpick') || list.querySelector('.mpick'))?.focus({ preventScroll: true });
+}
+$('#modelbtn').addEventListener('click', openModelSheet);
+$('#localchip').addEventListener('click', () => { localOnly = !localOnly; store.set('monas.local', localOnly ? '1' : '0'); syncPref('local', localOnly ? '1' : '0'); renderChips(); });
+$('#thinkchip').addEventListener('click', () => { thinking = !thinking; store.set('monas.think', thinking ? '1' : '0'); syncPref('think', thinking ? '1' : '0'); renderChips(); });
 
 function renderBody(text) {
   const frag = document.createDocumentFragment();
@@ -1194,9 +1354,171 @@ function renderBody(text) {
   });
   return frag;
 }
+/* ---- pictures: attach, shrink, upload as blobs, show ----
+   Bytes live in memory only (blobMem). Messages and the outbox hold blob ids; the hub keeps the files. */
+const MAX_IMAGES = 4, MAX_SIDE = 1568, JPEG_Q = 0.85, PNG_KEEP = 600 * 1024;
+const NO_VISION = "This model can't read images. Pick a vision model.";
+const blobMem = new Map();       // id -> { blob, url, dataUrl }  (session only)
+const blobLoading = new Map(), blobFailed = new Map();
+const blobState = new Map();     // id -> 'ok' | 'bad' (upload result this session)
+const noVision = new Set();      // models that refused pictures this session
+let pending = [];                // attachments of the message being written: { id, blob, url }
+
+/* sha-256, plain JS: crypto.subtle is missing on http pages other than localhost */
+const SHA_K = (() => { const k = [], isP = (n) => { for (let i = 2; i * i <= n; i++) if (n % i === 0) return false; return true; }; for (let n = 2; k.length < 64; n++) if (isP(n)) k.push(Math.floor((Math.cbrt(n) % 1) * 4294967296) >>> 0); return k; })();
+function sha256js(bytes) {
+  const H = [2, 3, 5, 7, 11, 13, 17, 19].map(n => Math.floor((Math.sqrt(n) % 1) * 4294967296) >>> 0);
+  const len = bytes.length, total = ((len + 9 + 63) >> 6) << 6, buf = new Uint8Array(total);
+  buf.set(bytes); buf[len] = 0x80;
+  const dv = new DataView(buf.buffer); dv.setUint32(total - 8, Math.floor(len / 536870912)); dv.setUint32(total - 4, (len << 3) >>> 0);
+  const w = new Uint32Array(64), rr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < total; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+    for (let i = 16; i < 64; i++) { const a = w[i - 15], b = w[i - 2]; w[i] = (w[i - 16] + (rr(a, 7) ^ rr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rr(b, 17) ^ rr(b, 19) ^ (b >>> 10))) >>> 0; }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) >>> 0;
+      const t2 = ((rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0; H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map(x => x.toString(16).padStart(8, '0')).join('');
+}
+async function sha256hex(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (window.crypto && crypto.subtle) { try { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join(''); } catch (_) {} }
+  return sha256js(bytes);
+}
+const canvasBlob = (c, type, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), type, q));
+async function decodeImage(file) {
+  if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (_) {} }
+  const url = URL.createObjectURL(file);
+  try { const im = new Image(); im.src = url; await im.decode(); return im; } finally { URL.revokeObjectURL(url); }
+}
+/* long side at most 1568 px; JPEG q0.85 (PNG only when it has transparency and stays small) */
+async function shrinkImage(file) {
+  const src = await decodeImage(file);
+  const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;
+  if (!w0 || !h0) throw new Error('empty');
+  const k = Math.min(1, MAX_SIDE / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, w, h);
+  if (src.close) src.close();
+  let alpha = false;
+  if (/png|webp|gif/.test(file.type)) { const d = x.getImageData(0, 0, w, h).data; for (let i = 3; i < d.length; i += 4) if (d[i] < 255) { alpha = true; break; } }
+  if (alpha) { const p = await canvasBlob(c, 'image/png'); if (p.size <= PNG_KEEP) return p; }
+  if (alpha) { const f = document.createElement('canvas'); f.width = w; f.height = h; const fx = f.getContext('2d'); fx.fillStyle = '#fff'; fx.fillRect(0, 0, w, h); fx.drawImage(c, 0, 0); return canvasBlob(f, 'image/jpeg', JPEG_Q); }
+  return canvasBlob(c, 'image/jpeg', JPEG_Q);
+}
+function blobEntry(id, blob) { let e = blobMem.get(id); if (!e) { e = { blob, url: URL.createObjectURL(blob) }; blobMem.set(id, e); } return e; }
+function loadBlob(id) {
+  const e = blobMem.get(id); if (e) return Promise.resolve(e);
+  if (blobLoading.has(id)) return blobLoading.get(id);
+  if (Date.now() - (blobFailed.get(id) || 0) < 30000) return Promise.reject(new Error('unavailable'));
+  const p = (async () => {
+    const r = await fetch(`/api/chat/blob/${encodeURIComponent(id)}`);
+    if (!r.ok) throw new Error(String(r.status));
+    return blobEntry(id, await r.blob());
+  })().catch(e => { blobFailed.set(id, Date.now()); throw e; }).finally(() => blobLoading.delete(id));
+  blobLoading.set(id, p); return p;
+}
+function blobDataUrl(id) {
+  return loadBlob(id).then(e => e.dataUrl || (e.dataUrl = new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(e.blob); })));
+}
+function bindImg(tile, id) {
+  const img = tile.querySelector('img'); const e = blobMem.get(id);
+  if (e) { img.src = e.url; tile.classList.remove('bad'); return; }
+  loadBlob(id).then(en => { img.src = en.url; tile.classList.remove('bad'); }, () => tile.classList.add('bad'));
+}
+/* attachments being written */
+function renderThumbs() {
+  const box = $('#thumbs'); if (!box) return;
+  box.replaceChildren(...pending.map((p, i) => el('div', { class: 'th' }, el('img', { src: p.url, alt: `Attached image ${i + 1}` }),
+    el('button', { class: 'thx', type: 'button', 'aria-label': `Remove image ${i + 1}`, onclick: () => { pending.splice(i, 1); renderThumbs(); } },
+      (() => { const s = document.createElementNS(SVGNS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = '<path d="M6 6l12 12M18 6L6 18"/>'; return s; })()))));
+}
+let addingImages = 0;
+async function addImages(files) {
+  files = [...files || []]; if (!files.length) return;
+  const imgs = files.filter(f => /^image\//.test(f.type || ''));
+  if (imgs.length < files.length) toast(imgs.length ? 'Skipped a file that is not an image.' : 'Only images can be attached.');
+  for (const f of imgs) {
+    if (pending.length + addingImages >= MAX_IMAGES) { toast(`Up to ${MAX_IMAGES} images per message.`); break; }
+    addingImages++;
+    try {
+      const blob = await shrinkImage(f), id = await sha256hex(blob), e = blobEntry(id, blob);
+      if (pending.some(p => p.id === id)) toast('That image is already attached.');
+      else pending.push({ id, blob, url: e.url });
+      renderThumbs();
+    } catch (_) { toast('Could not read that image.'); }
+    finally { addingImages--; }
+  }
+}
+$('#attach').addEventListener('click', () => $('#imgfile').click());
+$('#imgfile').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addImages(f); });
+document.addEventListener('paste', e => {
+  if (!$('#chat').classList.contains('on')) return;
+  const fs = [...(e.clipboardData?.files || [])]; if (!fs.length || e.clipboardData.getData('text/plain')) return;   // text with a picture beside it (a spreadsheet) pastes as text
+  e.preventDefault(); addImages(fs);
+});
+{
+  const zone = () => $('#composerwrap'); let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const over = (on) => zone().classList.toggle('drop', on);
+  addEventListener('dragenter', e => { if (hasFiles(e)) { depth++; over(true); e.preventDefault(); } });
+  addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener('dragleave', e => { if (hasFiles(e) && --depth <= 0) { depth = 0; over(false); } });
+  addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; over(false); if ($('#chat').classList.contains('on')) addImages(e.dataTransfer.files); });
+}
+/* pictures in a message */
+function paintImages(wrap, body, m) {
+  const ids = Array.isArray(m.images) ? m.images.filter(i => typeof i === 'string') : [];
+  let row = wrap.querySelector(':scope > .imgs');
+  wrap.classList.toggle('notext', !!ids.length && !m.content);
+  if (!ids.length) { row?.remove(); return; }
+  const key = ids.join(',');
+  if (row && row._key === key) return;
+  row?.remove();
+  row = el('div', { class: 'imgs' }, ...ids.map((id, i) => {
+    const tile = el('button', { class: 'mimg', type: 'button', 'aria-label': `Open image ${i + 1} of ${ids.length}`, onclick: () => openLightbox(id) }, el('img', { alt: 'Attached image', draggable: 'false' }));
+    bindImg(tile, id); return tile;
+  }));
+  row._key = key; wrap.insertBefore(row, body);
+}
+function openLightbox(id) {
+  const lb = $('#lightbox'), img = lb.querySelector('img');
+  loadBlob(id).then(e => { img.src = e.url; lb.hidden = false; lb.querySelector('button').focus(); }, () => toast('That image is not available here.'));
+}
+$('#lightbox').addEventListener('click', () => { $('#lightbox').hidden = true; $('#lightbox img').removeAttribute('src'); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#lightbox').hidden) $('#lightbox').click(); });
+/* does this model read pictures? the computer's own list first (LM Studio says vlm), then the name */
+const VISION_NAME = /(^|[^a-z0-9])vl([^a-z0-9]|$)|vision|llava|gemma-?3|pixtral|minicpm-v|gpt-4o|claude|gemini/i;
+function modelSeesImages(id) {
+  if (!id || noVision.has(id)) return false;
+  for (const d of devices) if (d.vision && typeof d.vision[id] === 'boolean') return d.vision[id];
+  return VISION_NAME.test(id);
+}
+/* the request: the 3 newest turns with pictures keep them, older turns say [image omitted] */
+async function chatContent(m, keep) {
+  const ids = Array.isArray(m.images) ? m.images : [];
+  if (!ids.length) return m.content;
+  if (!keep) return `${m.content || ''}${m.content ? '\n' : ''}[${ids.length > 1 ? ids.length + ' images' : 'image'} omitted]`;
+  const parts = []; if (m.content) parts.push({ type: 'text', text: m.content });
+  let lost = 0;
+  for (const id of ids) { try { parts.push({ type: 'image_url', image_url: { url: await blobDataUrl(id) } }); } catch (_) { lost++; } }
+  if (lost) parts.push({ type: 'text', text: `[${lost > 1 ? lost + ' images' : 'image'} unavailable]` });
+  return parts;
+}
+async function chatHistory(msgs) {
+  const keepFrom = new Set(); let n = 0;
+  for (let i = msgs.length - 1; i >= 0 && n < 3; i--) if (msgs[i].role === 'user' && msgs[i].images?.length) { keepFrom.add(i); n++; }
+  return Promise.all(msgs.map(async (m, i) => ({ role: m.role, content: await chatContent(m, keepFrom.has(i)) })));
+}
 function msgNode(m, opts = {}) {
   const body = el('div', { class: 'body' });
   const wrap = el('div', { class: `msg ${m.role}` }, body);
+  if (m.id) wrap.dataset.id = m.id;
   paint(wrap, body, m);
   if (m.role === 'user') receipt(wrap, m);
   if (opts.react !== false && typeof attachReactions === 'function') attachReactions(wrap, m);
@@ -1204,6 +1526,7 @@ function msgNode(m, opts = {}) {
 }
 /* read receipt under a user message: Sent -> Seen -> Seen · N TPS. Old messages (no m.sent) render nothing. */
 function receiptText(m) {
+  if (queued.has(m.id)) return ['Queued'];
   if (!m.seen) return ['Sent'];
   return m.tps ? ['Seen · ', el('b', {}, `${Math.round(m.tps)} TPS`)] : ['Seen'];
 }
@@ -1232,7 +1555,8 @@ function paint(wrap, body, m) {
   let sl = wrap.querySelector('.stats');
   if (st) { if (!sl) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); else if (sl.textContent !== st) sl.textContent = st; }
   else sl?.remove();
-  if (m.error) body.append(el('div', { class: 'err' }, `That didn't go through: ${m.error}`));
+  if (m.error) body.append(el('div', { class: 'err' }, m.error === NO_VISION ? NO_VISION : `That didn't go through: ${m.error}`));
+  paintImages(wrap, body, m);
 }
 /* reactions: tap a message for a small bar (up / down / flag); stored as m.react */
 const RX = {
@@ -1264,6 +1588,7 @@ function attachReactions(wrap, m) {
   const set = r => {
     if (r === m.react) delete m.react; else m.react = r;
     saveThreads();
+    if (m.id && syncOn()) syncPatch(chOf(m), m.id, { react: m.react || null });
     drawBadge(true);
     bar?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === m.react)));
     document.dispatchEvent(new CustomEvent('monas:react', { detail: { message: m, react: m.react || null } }));
@@ -1295,6 +1620,7 @@ function attachReactions(wrap, m) {
   });
   body.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === body) { e.preventDefault(); toggle(); if (bar) bar.querySelector('button')?.focus(); } });
   drawBadge(false);
+  wrap._rx = drawBadge;
 }
 const welcomeMark = () => {
   const p = el('picture', { class: 'mark' }, el('source', { media: '(prefers-color-scheme: dark), (min-width: 820px)', srcset: '/ui/brand/mark-white.svg' }), el('img', { src: '/ui/brand/mark-black.svg', alt: 'monas', width: '64', height: '64' }));
@@ -1345,7 +1671,7 @@ function welcomeNode() {
   }, 9000);
   return wrap;
 }
-function renderThread(arrive = 0) {
+function renderThread(arrive = 0, keepPos = false) {
   const box = $('#thread'); const msgs = thread();
   if (!msgs.length && !hubLoaded) { box.replaceChildren(el('div', { class: 'welcome' }, el('div', { class: 'loading', style: 'justify-content:center', 'aria-busy': 'true' }, 'Loading'))); return; }
   if (!msgs.length) {
@@ -1364,36 +1690,57 @@ function renderThread(arrive = 0) {
     box.replaceChildren(...msgs.map(msgNode));
     [...box.children].slice(-arrive).forEach(n => n.classList.add('arrive'));
   }
-  jumpEnd(log);
+  if (!keepPos) { box.style.paddingBottom = ''; jumpEnd(log); }   // opening a chat starts at its end; sending scrolls on its own (see send)
 }
+/* Safari says only "Load failed" / "Failed to fetch" when a connection drops */
+const netError = (e) => e && (e.name === 'TypeError' || /load failed|failed to fetch|network ?error|network connection/i.test(e.message || '')) ? 'The connection to the hub dropped. Check your network and send again.' : (e && e.message) || 'Something went wrong';
 async function send() {
   const text = $('#input').value.trim();
-  if (!text || busy) return;
+  if ((!text && !pending.length) || busy || addingImages) return;
+  const shots = pending; pending = []; renderThumbs();
   busy = true; $('#send').disabled = true; $('#input').value = ''; $('#input').style.height = 'auto';
   $('#composerwrap').classList.add('busy');
   const msgs = thread();
-  const umsg = { role: 'user', content: text, sent: true, seen: false };
+  const sch = channel;
+  const umsg = { id: ulid(), role: 'user', content: text, sent: true, seen: false, status: 'done', ts: nowSec(), device: deviceName };
+  if (shots.length) umsg.images = shots.map(p => p.id);
+  const modelKey = modelChoice || chanObj()?.model || '';
+  if (shots.length && noVision.has(modelKey)) toast('This model could not read images last time.');
   msgs.push(umsg);
-  const reply = { role: 'assistant', content: '', reasoning: '' };
-  msgs.push(reply);
-  renderThread(2);
+  const reply = { id: ulid(), role: 'assistant', content: '', reasoning: '', status: 'streaming', ts: nowSec(), device: deviceName };
+  msgs.push(reply); liveSet.add(reply);
+  if (syncOn()) { for (const p of shots) enqueue({ op: 'blob', id: p.id }); syncPut(sch, umsg); }   // pictures go up first, then the message that names them
+  let spacer = null;
+  renderThread(2, true);
   const wrap = $('#thread').lastElementChild, body = wrap.querySelector('.body');
   const uwrap = wrap.previousElementSibling;
+  { /* one scroll when you send: your message goes to the top area (the end, if the chat is short). The reply then grows below it and you scroll yourself. */
+    const lg = $('#log'), tb = $('#thread'); tb.style.paddingBottom = '';
+    const want = Math.max(0, lg.scrollTop + uwrap.getBoundingClientRect().top - lg.getBoundingClientRect().top - 12);
+    const slack = Math.ceil(want + lg.clientHeight - lg.scrollHeight);   // room needed under the question so it can sit at the top while the reply is still empty
+    if (slack > 0) tb.style.paddingBottom = slack + 'px';
+    lg.scrollTo({ top: want, behavior: 'instant' });
+    KB.near = nearEnd(lg, 120); spacer = { px: Math.max(0, slack), h0: wrap.offsetHeight, tb };
+  }
   wrap.classList.add('live');
   saveThreads();
+  let answered = false;
   try {
-    const history = msgs.slice(0, -1).slice(-40).map(m => ({ role: m.role, content: m.content }));
+    const history = await chatHistory(msgs.slice(0, -1).slice(-40));
     const payload = { messages: history, stream: true, enable_thinking: thinking };
-    if (modelChoice) payload.model = modelChoice; else if (!channel) payload.model = modelIds[0] || 'default';
+    if (modelChoice) payload.model = modelChoice;   // no model chosen = auto: the hub picks (a channel's own model first, then your favorites, then what is loaded)
     const headers = { 'Content-Type': 'application/json' };
     if (channel) headers['X-Monas-Channel'] = channel;
     if (effectiveLocal()) headers['X-Monas-Local-Only'] = 'true';
+    headers['X-Monas-Thread'] = encodeURIComponent(chKey(sch)); headers['X-Monas-Thread-Enc'] = '1'; headers['X-Monas-Msg'] = reply.id; headers['X-Monas-After'] = umsg.id;   // the hub keeps writing the reply even if this page is suspended
+    if (S.mode === 'on') await Promise.race([flushOutbox(), sleep(shots.length ? 5000 : 2500)]);   // the question reaches the hub before the request does
     const r = await fetch('/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload) });
-    if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
+    answered = true;
+    if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw Object.assign(new Error(m), { httpStatus: r.status }); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     const t0 = performance.now(); let tFirst = null, pieces = 0;
     const log = $('#log'); let raf = 0;
-    const flush = () => { raf = 0; const stick = nearEnd(log); paint(wrap, body, reply.timings ? reply : { ...reply, timings: reply.live }); if (stick) jumpEnd(log); };
+    const flush = () => { raf = 0; paint(wrap, body, reply.timings ? reply : { ...reply, timings: reply.live }); };   // never scrolls: the reader decides
     const queue = () => { if (!raf) raf = requestAnimationFrame(flush); };
     for (;;) {
       const { done, value } = await reader.read(); if (done) break;
@@ -1406,12 +1753,13 @@ async function send() {
         try {
           const j = JSON.parse(p);
           if (j.timings) reply.timings = j.timings;
+          if (j.monas_error) { reply.error = j.monas_error.message; if (j.monas_error.type === 'no_vision') { noVision.add(modelKey); renderChips(); } }
           const d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
           if (d.reasoning_content) reply.reasoning += d.reasoning_content;
           if (d.content) reply.content += d.content;
           if (d.reasoning_content || d.content) {
             pieces++;
-            if (tFirst === null) { tFirst = performance.now(); umsg.seen = true; if (uwrap) receipt(uwrap, umsg); }
+            if (tFirst === null) { tFirst = performance.now(); umsg.seen = true; if (uwrap) receipt(uwrap, umsg); if (syncOn()) syncPatch(sch, umsg.id, { seen: true }); }
           }
           if (!reply.timings && pieces > 1 && tFirst !== null) {
             reply.live = { gen_tps: pieces / Math.max((performance.now() - tFirst) / 1000, 0.001), ttft_ms: tFirst - t0, completion_tokens: pieces, estimated: true };
@@ -1425,11 +1773,24 @@ async function send() {
     if (tps) umsg.tps = Math.round(tps * 10) / 10;
     if (pieces) umsg.seen = true;
     delete reply.live;
-    { const stick = nearEnd(log); paint(wrap, body, reply); if (stick) jumpEnd(log); }
+    reply.status = reply.error ? 'failed' : 'done'; liveSet.delete(reply);
+    paint(wrap, body, reply);
     if (uwrap) receipt(uwrap, umsg);
-  } catch (e) { reply.error = e.message; paint(wrap, body, reply); }
+    if (syncOn()) { if (reply.timings) reply.tps = reply.timings.gen_tps ?? undefined; syncPut(sch, reply); syncPatch(sch, umsg.id, umsg.tps ? { seen: true, tps: umsg.tps } : { seen: true }); }
+  } catch (e) {
+    liveSet.delete(reply);
+    if (S.mode === 'on' && !(answered && e.httpStatus)) {
+      if (navigator.onLine === false && !answered) { reply.status = 'failed'; reply.error = 'This device is offline. Your message is saved and will sync; send it again once you are back.'; paint(wrap, body, reply); }
+      else { reconcileReply(reply, umsg, sch); }   // the page lost the connection, not the hub: it finishes the reply and we read it from the store
+    } else {
+      reply.error = netError(e); reply.status = 'failed'; paint(wrap, body, reply);
+      if (e.message === NO_VISION) { noVision.add(modelKey); renderChips(); }
+      if (syncOn() && answered) syncPut(sch, reply);
+    }
+  }
+  if (spacer && spacer.px && spacer.tb.isConnected) spacer.tb.style.paddingBottom = Math.max(0, spacer.px - Math.max(0, wrap.offsetHeight - spacer.h0 - 4)) + 'px';   // the reply used up that room: scroll height never shrinks under the reader
   wrap.classList.remove('live'); $('#composerwrap').classList.remove('busy');
-  busy = false; $('#send').disabled = false; saveThreads(); $('#input').focus();
+  busy = false; $('#send').disabled = false; saveThreads(); if (matchMedia('(min-width: 900px)').matches || document.body.classList.contains('kb')) $('#input').focus({ preventScroll: true });
 }
 $('#send').addEventListener('click', send);
 $('#input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); send(); } });
@@ -1448,6 +1809,470 @@ $('#mic').addEventListener('click', () => {
   rec.onerror = () => { rec = null; $('#mic').classList.remove('hot'); };
   $('#mic').classList.add('hot'); rec.start();
 });
+
+/* ---------- chat sync ----------
+   The hub is the source of truth. localStorage `monas.threads` is only a render cache; `monas.outbox` holds writes that have not reached the hub yet.
+   Everything lives in this block so it can be merged separately: it touches the rest of the page through send(), the reaction bar, the three setting chips and the Settings card. */
+const chKey = (c) => c || '_all';
+const chLocal = (k) => (!k || k === '_all' ? '' : k);
+const chUrl = (c) => `/api/chat/${encodeURIComponent(chKey(c))}`;
+const deviceName = (() => { const u = navigator.userAgent || ''; return /iPhone/.test(u) ? 'iphone' : /iPad/.test(u) ? 'ipad' : /Android/.test(u) ? 'android' : /Macintosh/.test(u) ? 'mac' : /Windows/.test(u) ? 'windows' : /Linux/.test(u) ? 'linux' : 'browser'; })();
+const nowSec = () => Date.now() / 1000;
+
+/* ids made in the browser: ULIDs (time first, then random; monotonic inside one millisecond) */
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+let ulidT = 0, ulidR = [];
+function ulid() {
+  let t = Date.now();
+  if (t <= ulidT) { t = ulidT; for (let i = 15; i >= 0; i--) { if (ulidR[i] < 31) { ulidR[i]++; break; } ulidR[i] = 0; } }
+  else { ulidT = t; ulidR = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x & 31); }
+  let s = '', x = t; for (let i = 0; i < 10; i++) { s = B32[x % 32] + s; x = Math.floor(x / 32); }
+  return s + ulidR.map(i => B32[i]).join('');
+}
+/* sha1 in plain JS: crypto.subtle only exists on https or localhost, and a tailnet hub is often plain http */
+function sha1hex(str) {
+  const msg = new TextEncoder().encode(str), l = msg.length, total = (((l + 8) >> 6) + 1) * 64;
+  const buf = new Uint8Array(total); buf.set(msg); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer); dv.setUint32(total - 8, Math.floor(l * 8 / 4294967296)); dv.setUint32(total - 4, (l * 8) >>> 0);
+  let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0; const w = new Uint32Array(80);
+  for (let o = 0; o < total; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+    for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = (x << 1) | (x >>> 31); }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f, k;
+      if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; } else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; } else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; } else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
+      e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4].map(x => x.toString(16).padStart(8, '0')).join('');
+}
+const legacyId = (ch, role, content, occ) => 'L' + sha1hex(`${chKey(ch)}|${role}|${content}|${occ}`).slice(0, 24);
+
+const S = {
+  mode: store.get('monas.sync', '') === '1' ? 'on' : 'unknown',   // 'unknown' (not asked yet) | 'on' | 'off' (older hub, plain localStorage)
+  rev: Number(store.get('monas.rev', '0')) || 0,
+  prefRev: (() => { const p = store.json('monas.prefrev', {}); return p && typeof p === 'object' ? p : {}; })(),
+  live: false, polling: false, fails: 0, ctl: null, manual: false, wake: null, looping: false, lastOk: 0,
+  flushing: null, cu: null, cuAgain: false, migrating: false, inited: false, retryT: 0, retryN: 0, pollT: 0, rafR: 0, persistT: 0,
+};
+let outbox = store.json('monas.outbox', []); if (!Array.isArray(outbox)) outbox = [];
+const queued = new Set();           // ids of messages whose PUT has not reached the hub yet
+const liveSet = new WeakSet();      // replies this browser is streaming itself right now (the hub's copy must not overwrite them)
+const refetching = new Set();
+const rebuildQueued = () => { queued.clear(); for (const o of outbox) if (o.op === 'put' && o.msg) queued.add(o.msg.id); };
+rebuildQueued();
+const syncOn = () => S.mode !== 'off';
+const saveOutbox = () => { store.set('monas.outbox', JSON.stringify(outbox)); rebuildQueued(); renderSyncUI(); scheduleRender(); };
+const saveRev = () => { store.set('monas.rev', String(S.rev)); };
+function persistSoon() { if (S.persistT) return; S.persistT = setTimeout(() => { S.persistT = 0; saveThreads(); saveRev(); }, 800); }
+
+/* what goes over the wire for one message */
+const WIRE = ['id', 'role', 'content', 'reasoning', 'ts', 'status', 'sent', 'seen', 'tps', 'timings', 'react', 'error', 'device', 'legacy', 'images'];
+function wire(m) { const o = {}; for (const k of WIRE) if (m[k] !== undefined && m[k] !== null) o[k] = m[k]; if (o.timings && o.timings.estimated) delete o.timings; return o; }
+const chOf = (m) => { for (const k of Object.keys(threads)) if (threads[k].includes(m)) return k; return channel; };
+
+/* ---- outbox: ordered, idempotent, flushed when the hub is reachable ---- */
+function enqueue(op) {
+  if (S.mode === 'off') return;
+  const inFlight = (i) => i === 0 && S.flushing;
+  if (op.op === 'patch') {
+    for (let i = outbox.length - 1; i >= 0; i--) {
+      const o = outbox[i]; if (inFlight(i) || o.channel !== op.channel) continue;
+      if (o.op === 'put' && o.msg.id === op.msg.id) { Object.assign(o.msg, op.msg); for (const k of Object.keys(o.msg)) if (o.msg[k] === null) delete o.msg[k]; saveOutbox(); return; }
+      if (o.op === 'patch' && o.msg.id === op.msg.id) { Object.assign(o.msg, op.msg); saveOutbox(); return; }
+    }
+  } else if (op.op === 'pref') {
+    for (let i = outbox.length - 1; i >= 0; i--) if (!inFlight(i) && outbox[i].op === 'pref' && outbox[i].key === op.key) { outbox[i].value = op.value; saveOutbox(); return; }
+  }
+  outbox.push(op); saveOutbox();
+}
+const syncPut = (ch, m) => { enqueue({ op: 'put', channel: ch, msg: wire(m) }); flushOutbox(); };
+const syncPatch = (ch, id, fields) => { enqueue({ op: 'patch', channel: ch, msg: { id, ...fields } }); flushOutbox(); };
+const syncPref = (key, value) => { enqueue({ op: 'pref', key, value: String(value) }); flushOutbox(); };
+const J = (method, url, body) => fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+function putBody(m) {   // pictures the hub does not have (upload refused or lost) are left off, so the text still syncs
+  if (!m.images) return m;
+  const ok = S.noBlobs ? [] : m.images.filter(i => blobState.get(i) !== 'bad'), o = { ...m };
+  if (ok.length) o.images = ok; else delete o.images;
+  return o;
+}
+function sendBlob(o) {
+  const e = blobMem.get(o.id);
+  if (!e || S.noBlobs) return Promise.resolve(new Response(null, { status: 410 }));   // bytes gone (the page was reloaded) or an older hub
+  return fetch('/api/chat/blob', { method: 'PUT', headers: { 'Content-Type': e.blob.type || 'application/octet-stream' }, body: e.blob });
+}
+const sendOp = (o) => o.op === 'blob' ? sendBlob(o)
+  : o.op === 'put' ? J('PUT', `${chUrl(o.channel)}/messages/${encodeURIComponent(o.msg.id)}`, putBody(o.msg))
+  : o.op === 'patch' ? J('PATCH', `${chUrl(o.channel)}/messages/${encodeURIComponent(o.msg.id)}`, (({ id, ...f }) => f)(o.msg))
+  : o.op === 'clear' ? J('POST', `${chUrl(o.channel)}/clear`, {})
+  : J('PUT', '/api/prefs', { [o.key]: o.value });
+function flushOutbox() {
+  if (S.mode === 'off' || S.migrating) return Promise.resolve();
+  if (S.flushing) return S.flushing;
+  if (!outbox.length) return Promise.resolve();
+  clearTimeout(S.retryT);
+  const run = (async () => {
+    let stalled = false;
+    while (outbox.length) {
+      const op = outbox[0]; let r;
+      try { r = await sendOp(op); } catch (_) { stalled = true; break; }
+      /* an answer of any kind drops the op, except the ones that mean "not now" (token, throttling, hub trouble) */
+      if (r.status >= 500 || r.status === 401 || r.status === 403 || r.status === 408 || r.status === 429) { stalled = true; break; }
+      if (op.op === 'blob') { blobState.set(op.id, r.ok ? 'ok' : 'bad'); if (r.status === 404 || r.status === 405 || r.status === 501) S.noBlobs = true; }
+      if (op.op === 'put' && r.status === 400 && op.msg.images) { delete op.msg.images; saveOutbox(); continue; }   // the hub says a picture is missing: send the text alone
+      if (r.ok && op.op !== 'blob') {
+        try {
+          const d = await r.json();
+          if (op.op === 'put' && d && d.msg) applyWire({ ...d.msg, channel: op.channel }, { echo: true });
+          else if (op.op === 'patch' && d && d.msg) applyWire({ ...d.msg, channel: op.channel }, { echo: true });
+          else if (op.op === 'pref' && d && d.values) applyPrefs(d, true);
+        } catch (_) {}
+      }
+      outbox.shift(); S.retryN = 0; saveOutbox();
+    }
+    S.flushing = null;
+    if (stalled && outbox.length) { S.retryN++; S.retryT = setTimeout(flushOutbox, Math.min(30000, 2000 * 2 ** Math.min(S.retryN, 4))); }
+    renderSyncUI(); scheduleRender();
+  })();
+  S.flushing = run; return run;
+}
+const flushQuick = () => Promise.race([flushOutbox(), sleep(2500)]);
+function dropOps(pred) { outbox = outbox.filter((o, i) => (i === 0 && S.flushing) || !pred(o)); saveOutbox(); }
+
+/* ---- applying what the hub says ---- */
+function findMsg(id) {
+  const cur = thread(); for (let i = cur.length - 1; i >= 0 && i > cur.length - 6; i--) if (cur[i].id === id) return { arr: cur, i, m: cur[i] };
+  for (const k of Object.keys(threads)) { const arr = threads[k]; for (let i = arr.length - 1; i >= 0; i--) if (arr[i].id === id) return { arr, i, m: arr[i] }; }
+  return null;
+}
+function insertByRank(arr, m) {
+  if (m.seq == null) { arr.push(m); return; }
+  let i = arr.length; while (i > 0 && (arr[i - 1].seq == null || arr[i - 1].seq > m.seq)) i--;
+  arr.splice(i, 0, m);
+}
+const pendingField = (id, f) => outbox.some(o => o.op === 'patch' && o.msg.id === id && f in o.msg);
+const touched = new Set();
+function applyWire(w, opts = {}) {
+  if (!w || typeof w.id !== 'string') return;
+  const ch = chLocal(w.channel);
+  let hit = findMsg(w.id);
+  if (w.deleted) { if (hit) { hit.arr.splice(hit.i, 1); touched.add(chKey(ch)); scheduleRender(); persistSoon(); } return; }
+  const isNew = !hit;
+  const m = hit ? hit.m : { id: w.id };
+  const prevSeq = m.seq;
+  for (const f of WIRE) {
+    if (f === 'id' || w[f] === undefined) continue;
+    if (pendingField(m.id, f)) continue;
+    if (liveSet.has(m) && (f === 'content' || f === 'reasoning' || f === 'status' || f === 'error' || f === 'timings')) continue;
+    if (f === 'content' && m.role === 'user' && !isNew) continue;                                     // a sent message is immutable
+    if (f === 'images' && (m.images || []).length && (!isNew || !(w.images || []).length)) continue;   // pictures are immutable; an older hub's copy has none
+    if ((f === 'content' || f === 'reasoning') && m.status === 'streaming' && w.status === 'streaming' && (m[f] || '').length > (w[f] || '').length) continue;   // the deltas already ran ahead of this snapshot
+    if (f === 'seen' && m.seen && !w.seen) continue;                                                   // seen only goes false to true
+    if (f === 'react') { if (w.react) m.react = w.react; else delete m.react; continue; }
+    if (f === 'tps' && w.tps == null) continue;
+    if (f === 'error' && !w.error) { delete m.error; continue; }
+    m[f] = w[f];
+  }
+  if (w.seq !== undefined) m.seq = w.seq;
+  if (w.rev !== undefined) m.rev = w.rev;
+  const arr = (threads[ch] ||= []);
+  if (isNew) insertByRank(arr, m);
+  else if (m.seq !== prevSeq && hit.arr === arr) { arr.splice(hit.i, 1); insertByRank(arr, m); }
+  touched.add(chKey(ch)); scheduleRender();
+  if (!opts.echo) persistSoon();
+  return m;
+}
+/* streamed text from another device: appended in place; `at` counts UTF-16 units, as JavaScript does */
+function applyDelta(d) {
+  const hit = d && findMsg(d.id); if (!hit) return;
+  const m = hit.m; if (liveSet.has(m)) return;
+  const k = d.k === 'reasoning' ? 'reasoning' : 'content', cur = m[k] || '', at = Number(d.at), s = String(d.s ?? '');
+  if (at > cur.length) { refetchMsg(m); return; }   // a gap: ask the hub for this message again
+  const add = s.slice(cur.length - at);              // a 1 s flush snapshot may already hold the first part of this piece
+  if (add) { m[k] = cur + add; if (m.role === 'assistant') m.status = 'streaming'; scheduleRender(); }
+}
+async function refetchMsg(m) {
+  if (refetching.has(m.id)) return; refetching.add(m.id);
+  try { await pull(Math.max(0, (m.rev || 1) - 1), false); } catch (_) {} finally { refetching.delete(m.id); }
+}
+/* settings that follow you between devices: model, local only, thinking, favorite models. Per-device ones (channel, wi, token) never go to the hub. */
+function applyPrefs(p, own) {
+  if (!p || !p.values) return; let changed = false;
+  for (const k of ['model', 'local', 'think', 'favs']) {
+    const e = p.values[k]; if (!e || e.rev == null) continue;
+    if (e.rev <= (S.prefRev[k] || 0)) continue;
+    S.prefRev[k] = e.rev;
+    if (outbox.some(o => o.op === 'pref' && o.key === k)) continue;   // a change of ours is still on its way
+    const v = String(e.v ?? '');
+    if (k === 'model') { if (store.get('monas.model', '') !== v) { store.set('monas.model', v); changed = true; } }
+    else if (k === 'favs') { if (store.get('monas.favs', '[]') !== v) { store.set('monas.favs', v); changed = true; } }
+    else if (store.get('monas.' + k, k === 'think' ? '1' : '0') !== v) { store.set('monas.' + k, v); if (k === 'local') localOnly = v === '1'; else thinking = v === '1'; changed = true; }
+  }
+  store.set('monas.prefrev', JSON.stringify(S.prefRev));
+  if (changed && !own) { try { renderChips(); } catch (_) {} }
+}
+
+/* ---- rendering: reuse nodes, repaint only what changed, animate only what is new ---- */
+const msgSnap = (m) => [m.content, m.reasoning, m.status, m.seen, m.tps, m.react, m.error, m.timings, queued.has(m.id), (m.images || []).join(',')];
+function updateNode(n, m) {
+  const s = msgSnap(m), o = n._snap;
+  if (o && s.every((v, i) => v === o[i])) return;
+  n._snap = s;
+  paint(n, n.querySelector(':scope > .body'), m);
+  if (m.role === 'user') receipt(n, m);
+  if (n._rx) n._rx(false);
+  n.classList.toggle('live', m.role === 'assistant' && m.status === 'streaming');
+}
+function reconcileThread() {
+  if (!hubLoaded || S.mode === 'off') return;
+  const box = $('#thread'), msgs = thread(), log = $('#log');
+  if (!msgs.length) { if (box.querySelector(':scope > .msg')) renderThread(); return; }
+  if (msgs.some(m => !m.id)) { renderThread(); return; }
+  const had = !!box.querySelector(':scope > .msg');
+  if (!had && box.children.length) box.replaceChildren();
+  const stick = !had, animate = had || msgs.length <= 2;   // a first paint opens at the end; messages arriving later (other devices, replies) never move the scroll
+  const nodes = new Map(); for (const n of box.children) if (n.dataset && n.dataset.id) nodes.set(n.dataset.id, n);
+  const keep = new Set(); let prev = null;
+  for (const m of msgs) {
+    let n = nodes.get(m.id);
+    if (!n) { n = msgNode(m); if (animate) n.classList.add('arrive'); n._snap = msgSnap(m); n.classList.toggle('live', m.role === 'assistant' && m.status === 'streaming' && !liveSet.has(m)); }
+    else if (!liveSet.has(m)) updateNode(n, m);
+    keep.add(m.id);
+    const want = prev ? prev.nextSibling : box.firstChild;
+    if (want !== n) box.insertBefore(n, want);
+    prev = n;
+  }
+  for (const [id, n] of nodes) if (!keep.has(id)) n.remove();
+  if (stick) jumpEnd(log);
+}
+function scheduleRender() {
+  if (S.rafR) return;
+  S.rafR = requestAnimationFrame(() => { S.rafR = 0; touched.clear(); try { reconcileThread(); } catch (e) { console.warn('sync render', e); } renderSyncUI(); });
+}
+
+/* ---- pulling changes ---- */
+async function pull(since, advance) {
+  let rebuild = since === 0; const seen = new Map();   // channel -> Set(ids) the hub returned (only for a full pull)
+  for (;;) {
+    const d = await api(`/api/chat/changes?since=${since}&limit=500`);
+    if (since > 0 && (d.reset || (typeof d.rev === 'number' && d.rev < since))) {   // the hub is older than this device remembers (restored or wiped): start over
+      since = 0; rebuild = true; seen.clear(); if (advance) S.rev = 0; continue;
+    }
+    if (S.mode === 'unknown') { S.mode = 'on'; store.set('monas.sync', '1'); }
+    let top = since;
+    for (const w of d.msgs || []) {
+      if (rebuild) { const k = chLocal(w.channel); (seen.get(k) || seen.set(k, new Set()).get(k)).add(w.id); }
+      applyWire(w, { echo: false }); if (typeof w.rev === 'number' && w.rev > top) top = w.rev;
+    }
+    if (d.prefs) applyPrefs(d.prefs);
+    since = d.more ? top : Math.max(top, d.rev || 0);
+    if (advance) S.rev = Math.max(S.rev, since);
+    if (!d.more) break;
+  }
+  if (rebuild) {   // a fresh start: what the hub did not send (and is not waiting to be sent) is no longer there
+    for (const [k, ids] of seen) { const arr = threads[k]; if (!arr) continue; const keepIt = arr.filter(m => ids.has(m.id) || !m.rev || queued.has(m.id) || liveSet.has(m)); if (keepIt.length !== arr.length) { arr.length = 0; arr.push(...keepIt); } }
+  }
+  S.lastOk = Date.now(); persistSoon(); renderSyncUI(); scheduleRender();
+}
+function catchUp() {
+  if (S.mode === 'off' || S.migrating) return Promise.resolve();
+  if (S.cu) { S.cuAgain = true; return S.cu; }
+  S.cu = (async () => {
+    try { do { S.cuAgain = false; await pull(S.rev, true); } while (S.cuAgain); }
+    catch (e) { if (missing(e) && S.mode === 'unknown') setOff(); }
+    finally { S.cu = null; renderSyncUI(); }
+  })();
+  return S.cu;
+}
+
+/* ---- realtime: fetch() stream reader on /api/chat/events ---- */
+function handleFrame(ev, data, id) {
+  if (id && /^\d+$/.test(id)) { const n = Number(id); if (n > S.rev) { S.rev = n; persistSoon(); } }
+  let j; try { j = JSON.parse(data); } catch (_) { return; }
+  if (ev === 'msg') { applyWire(j); }
+  else if (ev === 'delta') applyDelta(j);
+  else if (ev === 'prefs') applyPrefs(j);
+  else if (ev === 'resync' || ev === 'reset') catchUp();
+}
+function parseFrames(buf, onFrame) {
+  buf = buf.replace(/\r\n/g, '\n');
+  let i;
+  while ((i = buf.indexOf('\n\n')) !== -1) {
+    const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+    let ev = 'message', id = '', data = [];
+    for (const line of frame.split('\n')) {
+      if (!line || line[0] === ':') continue;
+      const c = line.indexOf(':'), f = c < 0 ? line : line.slice(0, c), v = c < 0 ? '' : line.slice(c + 1).replace(/^ /, '');
+      if (f === 'event') ev = v; else if (f === 'data') data.push(v); else if (f === 'id') id = v;
+    }
+    if (data.length) onFrame(ev, data.join('\n'), id);
+  }
+  return buf;
+}
+function startPolling() {
+  if (S.polling) return; S.polling = true;
+  const tick = () => { if (!S.polling) return; S.pollT = setTimeout(async () => { await catchUp(); flushOutbox(); tick(); }, document.hidden ? 15000 : 3000); };
+  catchUp(); tick(); renderSyncUI();
+}
+function stopPolling() { S.polling = false; clearTimeout(S.pollT); }
+async function streamLoop() {
+  if (S.looping) return; S.looping = true;
+  const BACKOFF = [1000, 2000, 5000, 15000];
+  while (S.mode === 'on') {
+    const ctl = new AbortController(); S.ctl = ctl; S.manual = false;
+    let gotByte = false, wd = 0;
+    const arm = () => { clearTimeout(wd); wd = setTimeout(() => ctl.abort(), 35000); };
+    const slow = setTimeout(() => { if (!gotByte) startPolling(); }, 5000);
+    try {
+      arm();
+      const r = await fetch(`/api/chat/events?since=${S.rev}`, { signal: ctl.signal, headers: { Accept: 'text/event-stream' } });
+      if (!r.ok) throw Object.assign(new Error(`${r.status}`), { status: r.status });
+      const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        arm();
+        if (!gotByte) { gotByte = true; S.live = true; S.fails = 0; S.lastOk = Date.now(); stopPolling(); renderSyncUI(); }
+        buf = parseFrames(buf + dec.decode(value, { stream: true }), handleFrame);
+        S.lastOk = Date.now();
+      }
+    } catch (e) { /* a 404/405/501 here may be a proxy blip: back off and poll; never switch sync off or touch the outbox */ }
+    clearTimeout(wd); clearTimeout(slow); S.live = false;
+    const manual = S.manual; S.manual = false;
+    if (!manual) { S.fails++; if (S.fails >= 3) startPolling(); }
+    renderSyncUI();
+    if (S.mode !== 'on') break;
+    if (!manual) { const b = BACKOFF[Math.min(S.fails, BACKOFF.length) - 1] || 1000; await Promise.race([sleep(b * (0.75 + Math.random() * 0.5)), new Promise(r => { S.wake = r; })]); S.wake = null; }
+    try { await catchUp(); } catch (_) {}
+  }
+  S.looping = false;
+}
+function restartStream() { S.manual = true; try { S.ctl && S.ctl.abort(); } catch (_) {} if (S.wake) S.wake(); }
+
+/* ---- migration of this browser's old threads (once) ---- */
+async function migrate() {
+  if (store.get('monas.migrated', '')) return true;
+  const pairs = [];
+  for (const k of Object.keys(threads)) {
+    const occ = new Map();
+    for (const m of threads[k]) {
+      if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
+      if (queued.has(m.id)) continue;   // sent after this page loaded: it is already on its way on its own
+      const key = `${m.role}\u0000${m.content}`, n = occ.get(key) || 0; occ.set(key, n + 1);
+      if (!m.id || !/^L[0-9a-f]{24}$/.test(m.id)) { m.id = legacyId(k, m.role, m.content, n); m.legacy = true; }
+      if (!m.status) m.status = m.error ? 'failed' : 'done';
+      pairs.push([k, m]);
+    }
+  }
+  if (pairs.length) {
+    saveThreads();
+    /* chunks of at most 200 messages and about 600 KB of JSON (the hub refuses bodies over 1 MB); order is kept, ids are per message */
+    const enc = new TextEncoder(), MAXB = 600 * 1024;
+    let part = {}, n = 0, bytes = 0;
+    const send = async () => { if (n) await api('/api/chat/import', { body: { device: deviceName, threads: part } }); part = {}; n = 0; bytes = 0; };   // throws on failure: nothing is renamed or flagged
+    for (const [k, m] of pairs) {
+      const w = wire(m), size = enc.encode(JSON.stringify(w)).length + 16;
+      if (size > MAXB) continue;   // one message alone is too big for the hub (its limit is 256 KB of text); it stays in this browser's copy
+      if (n >= 200 || (n && bytes + size > MAXB)) await send();
+      (part[chKey(k)] ||= []).push(w); n++; bytes += size;
+    }
+    await send();
+    const old = localStorage.getItem('monas.threads');
+    if (old) {
+      try {
+        const bak = localStorage.getItem('monas.threads.bak') === null ? 'monas.threads.bak' : 'monas.threads.bak.' + Date.now();
+        localStorage.setItem(bak, old); localStorage.removeItem('monas.threads');
+      } catch (_) { /* no room for a copy: leave the original where it is */ }
+    }
+  }
+  store.set('monas.migrated', '1');
+  S.rev = 0; saveRev();
+  return true;
+}
+
+/* ---- starting up ---- */
+function setOff() {
+  S.mode = 'off'; store.set('monas.sync', ''); stopPolling(); S.live = false;
+  try { S.ctl && S.ctl.abort(); } catch (_) {}
+  renderSyncUI();   // queued messages stay in the outbox on purpose: a hub that comes back (or is upgraded) will get them
+}
+async function connect() {
+  if (S.connecting || S.mode === 'off') return; S.connecting = true;
+  try {
+    let p;
+    try { p = await api('/api/prefs'); } catch (e) { if (missing(e)) { setOff(); return; } clearTimeout(S.connT); S.connT = setTimeout(connect, 5000); return; }
+    S.mode = 'on'; store.set('monas.sync', '1'); applyPrefs(p);
+    S.migrating = true; renderSyncUI();
+    try {
+      const had = !!store.get('monas.migrated', '');
+      await migrate();
+      const fresh = S.rev === 0 || !had;
+      await pull(fresh ? 0 : S.rev, true);
+    } catch (e) { if (missing(e)) { setOff(); return; } clearTimeout(S.connT); S.connT = setTimeout(connect, 8000); }
+    finally { S.migrating = false; }
+    if (S.mode === 'on') { flushOutbox(); streamLoop(); }
+  } finally { S.connecting = false; renderSyncUI(); scheduleRender(); }
+}
+function resume() {
+  if (S.mode === 'off' || !S.inited) return;
+  if (S.mode === 'unknown' || !S.looping) { connect(); return; }
+  catchUp(); flushOutbox(); restartStream();
+}
+function syncInit() {
+  if (S.inited) return; S.inited = true;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
+  addEventListener('pageshow', resume); addEventListener('online', resume); addEventListener('offline', renderSyncUI);
+  connect();
+}
+
+/* ---- a reply whose request died with the page (iOS suspends it): the hub kept going, so read the result from the store ---- */
+async function reconcileReply(reply, umsg, ch) {
+  let misses = 0; const t0 = Date.now();
+  while (Date.now() - t0 < 15 * 60 * 1000 && S.mode === 'on') {
+    await catchUp();
+    if (reply.rev != null && (reply.status === 'done' || reply.status === 'failed')) break;
+    if (reply.rev == null && hubUp && navigator.onLine !== false && !S.cu && ++misses >= 5) { reply.status = 'failed'; reply.error = 'The hub never received this message. Send it again.'; break; }
+    await sleep(S.live ? 4000 : 2000);
+  }
+  if (reply.status === 'streaming') { reply.status = 'failed'; reply.error = 'Lost track of this reply.'; }
+  if (reply.rev != null && !reply.error) { umsg.seen = true; const f = { seen: true }; if (reply.tps) { umsg.tps = reply.tps; f.tps = reply.tps; } syncPatch(ch, umsg.id, f); }
+  scheduleRender(); persistSoon();
+}
+
+/* wipes one chat on every device */
+function clearThread() {
+  const ch = channel; const arr = thread(); arr.length = 0; saveThreads();
+  dropOps(o => o.channel === ch && (o.op === 'put' || o.op === 'patch'));
+  enqueue({ op: 'clear', channel: ch }); flushOutbox(); renderThread();
+}
+
+/* ---- the sync line in Settings ---- */
+function syncState() {
+  const q = outbox.length, qs = q ? `${q} queued` : '';
+  if (S.mode === 'off') return ['Local only', 'This hub has no chat sync, so chats stay in this browser.'];
+  if (!hubUp || navigator.onLine === false) return ['Offline', q ? `${qs}. They send when the hub answers.` : 'Showing the chats saved here.'];
+  if (S.migrating) return ['Syncing', 'Moving this browser’s old chats to the hub.'];
+  if (S.mode === 'unknown') return ['Syncing', 'Asking the hub.'];
+  if (q || S.flushing || S.cu) return ['Syncing', qs];
+  if (S.live) return ['Synced', 'Live'];
+  if (S.polling && Date.now() - S.lastOk < 40000) return ['Synced', 'Checking every few seconds'];
+  return ['Syncing', 'Connecting'];
+}
+function renderSyncUI() {
+  const tag = document.getElementById('syncstate'); if (!tag) return;
+  const [a, b] = syncState(); const warn = S.mode === 'on' && hubLoaded && !hub.has_token;
+  const sig = a + '|' + b + '|' + warn;
+  const box = tag.parentElement; if (box._sig === sig) return; box._sig = sig;
+  tag.textContent = a; tag.style.color = a === 'Offline' ? 'var(--bad)' : '';
+  document.getElementById('syncdetail').textContent = b;
+  document.getElementById('syncwarn').style.display = warn ? '' : 'none';
+}
+$('#syncnow').addEventListener('click', async () => { if (S.mode === 'off') return toast('This hub has no chat sync.'); await Promise.all([flushOutbox(), catchUp()]); restartStream(); toast('Checked'); });
+$('#syncclear').addEventListener('click', async () => { if (!await askConfirm('Clear this chat?', 'Every message in this channel is removed on all your devices.', 'Clear')) return; clearThread(); toast('Cleared'); });
+setInterval(() => { if (activeView() === 'settings') renderSyncUI(); }, 3000);
+setTimeout(syncInit, 0);
 
 /* ---------- tasks ---------- */
 let tasks = []; let openTaskId = null; let tasksTimer = null;
@@ -1510,7 +2335,7 @@ async function loadTasks() {
   renderTasks();
   if (openTaskId) { try { renderDetail(await api(`/api/tasks/${openTaskId}`)); } catch (e) { if (e.status === 404) { openTaskId = null; renderDetail(null); } } }
   else renderDetail(null);
-  if (tasks.some(t => t.status === 'running') || tasksState === 'stale') tasksTimer = setTimeout(loadTasks, 2500);
+  if (!document.hidden && (tasks.some(t => t.status === 'running') || tasksState === 'stale')) tasksTimer = setTimeout(loadTasks, 2500);
 }
 async function openTask(id) {
   openTaskId = id; $('#tasks').classList.add('open'); renderTasks();
@@ -1629,7 +2454,7 @@ function modelChips(d) {
   if (!all.length) return '';
   const known = Array.isArray(d.loaded), on = new Set(d.loaded || []);
   const sorted = known ? [...all].sort((a, b) => (on.has(b) ? 1 : 0) - (on.has(a) ? 1 : 0)) : all;
-  return el('div', { class: 'mchips' }, ...sorted.map(m => el('span', { class: `mchip ${known && on.has(m) ? 'on' : ''}`, title: known ? (on.has(m) ? 'Loaded now' : 'Loads when first used') : '' }, m)),
+  return el('div', { class: 'mchips' }, ...sorted.map(m => el('span', { class: `mchip ${known && on.has(m) ? 'on' : ''}`, title: known ? (on.has(m) ? 'Loaded now' : 'Loads when first used') : '' }, m, modelSeesImages(m) ? el('i', { class: 'mimgs' }, 'IMAGES') : '')),
     known && on.size < all.length ? el('span', { class: 'mnote' }, 'Dim ones load when used') : '');
 }
 async function loadComputers() {
@@ -1919,7 +2744,7 @@ async function pollLogs() {
     if (entries.length) box.scrollTop = box.scrollHeight;
     logNext = next ?? logNext;
   } catch (_) {}
-  if (activeView() === 'settings') logTimer = setTimeout(pollLogs, 2000);
+  if (activeView() === 'settings' && !document.hidden) logTimer = setTimeout(pollLogs, 4000);
 }
 $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#baseurl').textContent); toast('Copied'); });
 
@@ -2056,25 +2881,46 @@ $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#
 })();
 
 /* ---------- start ---------- */
-/* soft keyboard: size the app to the visual viewport, step the dock aside while typing */
+/* soft keyboard (iPhone). The shell is position:fixed and exactly as tall as the visual viewport, shifted by its offsetTop,
+   so the composer rides on the keys while the message list is what shrinks; the document itself never scrolls.
+   body.kb (dock away, no home-indicator inset, small composer gap) is set only when the viewport really shrank, and in the
+   same frame as the new height, so focusing and blurring do not make the composer jump. */
 const coarse = matchMedia('(pointer: coarse)');
 const typable = (n) => n && n.matches && n.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=button])');
+const KB = { rest: innerHeight, restW: innerWidth, near: true, open: false, raf: 0 };
 function fitViewport() {
-  const vv = window.visualViewport, root = document.documentElement.style;
-  if (!vv || !coarse.matches || vv.scale > 1.02) { root.removeProperty('--vvh'); root.removeProperty('--kb'); document.body.classList.remove('kb'); return; }
-  const kb = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
-  root.setProperty('--vvh', Math.round(vv.height) + 'px'); root.setProperty('--kb', kb + 'px');
-  document.body.classList.toggle('kb', kb > 120);
-  if (vv.offsetTop > 0) window.scrollTo(0, 0);
-  if (kb > 120 && typable(document.activeElement)) {
-    if (activeView() === 'chat') $('#log').scrollTop = $('#log').scrollHeight;
-    document.activeElement.scrollIntoView({ block: 'nearest' });
+  const vv = window.visualViewport, root = document.documentElement.style, body = document.body;
+  if (!vv || !coarse.matches || vv.scale > 1.02) {
+    root.removeProperty('--vvh'); root.removeProperty('--vvt'); root.removeProperty('--kb'); body.classList.remove('kb'); KB.open = false; return;
   }
+  if (innerWidth !== KB.restW) { KB.restW = innerWidth; KB.rest = innerHeight; }                   // rotated
+  else if (!typable(document.activeElement) && !KB.open) KB.rest = Math.max(innerHeight, vv.height + vv.offsetTop);   // keyboard closed: this is the full height
+  const top = Math.max(0, Math.round(vv.offsetTop));
+  const gap = Math.max(0, Math.round(KB.rest - vv.height - vv.offsetTop));                            // keyboard height, also when the layout viewport shrank with it
+  const open = gap > 120;
+  const kb = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));                          // what a fixed sheet in the layout viewport must clear
+  root.setProperty('--vvh', Math.round(vv.height) + 'px'); root.setProperty('--vvt', top + 'px'); root.setProperty('--kb', kb + 'px');
+  const was = KB.open; KB.open = open;
+  body.classList.toggle('kb', open);
+  if (open !== was && activeView() === 'chat' && KB.near) jumpEnd($('#log'));                         // keep the end in view only if you were already there
+  if (open && typable(document.activeElement) && !document.activeElement.closest('#composerwrap')) document.activeElement.scrollIntoView({ block: 'nearest' });
 }
-window.visualViewport?.addEventListener('resize', fitViewport);
-window.visualViewport?.addEventListener('scroll', fitViewport);
-document.addEventListener('focusin', (e) => { if (coarse.matches && typable(e.target) && !e.target.closest('dialog')) { document.body.classList.add('typing'); fitViewport(); } });
-document.addEventListener('focusout', () => setTimeout(() => { if (!typable(document.activeElement)) { document.body.classList.remove('typing'); fitViewport(); } }, 80));
+const fitSoon = () => { if (!KB.raf) KB.raf = requestAnimationFrame(() => { KB.raf = 0; fitViewport(); }); };
+window.visualViewport?.addEventListener('resize', fitSoon);
+window.visualViewport?.addEventListener('scroll', fitSoon);
+addEventListener('orientationchange', () => setTimeout(fitViewport, 300));
+document.addEventListener('focusin', (e) => { if (coarse.matches && typable(e.target) && !e.target.closest('dialog')) { document.body.classList.add('typing'); fitSoon(); } });
+document.addEventListener('focusout', () => setTimeout(() => { if (!typable(document.activeElement)) { document.body.classList.remove('typing'); fitSoon(); } }, 80));
+{ const lg = $('#log'); lg.addEventListener('scroll', () => { KB.near = nearEnd(lg, 120); }, { passive: true }); }
+/* like Messages: dragging the list down dismisses the keyboard; tapping send leaves it up */
+{
+  const lg = $('#log'); let y0 = null;
+  lg.addEventListener('touchstart', (e) => { y0 = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
+  lg.addEventListener('touchmove', (e) => { if (y0 !== null && e.touches[0].clientY - y0 > 36 && typable(document.activeElement) && document.activeElement.closest('#composerwrap')) { document.activeElement.blur(); y0 = null; } }, { passive: true });
+  lg.addEventListener('touchend', () => { y0 = null; }, { passive: true });
+  const keepFocus = (e) => { if (document.activeElement === $('#input')) e.preventDefault(); };
+  for (const id of ['#send', '#attach', '#mic']) for (const ev of ['mousedown', 'pointerdown']) $(id).addEventListener(ev, keepFocus);
+}
 addEventListener('offline', () => setNet(false, 'This device is offline.'));
 const retryHub = async () => { await loadStatus(); refreshers[activeView()]?.(); };
 addEventListener('online', retryHub);
@@ -2082,12 +2928,16 @@ $('#netretry').addEventListener('click', retryHub);
 
 (async () => {
   document.body.classList.add('fresh'); $('#side').classList.add('fresh'); setTimeout(() => { $('#side').classList.remove('fresh'); document.body.classList.remove('fresh'); }, 2400);   // the sidebar steps in once, at load
-  document.body.classList.add('v-chat'); $('#chat').classList.add('enter'); setTimeout(() => $('#chat').classList.remove('enter'), 1200); updateTitle(); placeLine(); renderThread(); renderTasks(); fitViewport();
-  await loadStatus(); await loadHubData(); renderThread(); loadTasks(); window.swipeHint?.();
+  document.body.classList.add('v-chat'); $('#chat').classList.add('enter'); setTimeout(() => $('#chat').classList.remove('enter'), 1200); updateTitle(); placeLine(); renderThread(); renderTasks(); fitViewport(); paintCached();
+  await loadHubData(); if (!status && !statusErr) { await loadStatus(); renderStatus(); }
+  if (bootMissing) loadTasks(); else if (!openTaskId) renderDetail(null);
+  renderThread(); window.swipeHint?.();
   const first = location.hash.slice(1); if (VIEWS.includes(first) && first !== 'chat') showView(first);
   if (first === 'drawer') document.body.classList.add('drawer');
   const tm = location.hash.match(/^#task=(\w+)/); if (tm) { showView('tasks'); openTask(tm[1]); }
-  setInterval(() => { loadStatus(); const v = activeView(); if (v === 'settings') { loadMetrics(); if (!$('#uprestart').classList.contains('on')) loadUpdate(); } if (v === 'computers' && !$('#computers .res') && !$('#addcomp').open) loadComputers(); if (!tasksTimer) loadTasks(); }, 10000);
+  setInterval(() => { if (document.hidden) return; const v = activeView(); if (bootMissing) loadStatus(); else if (v !== 'computers') loadHubData(true); if (v === 'settings') { loadMetrics(); if (!$('#uprestart').classList.contains('on')) loadUpdate(); } if (v === 'computers' && !$('#computers .res') && !$('#addcomp').open) loadComputers(); if (bootMissing && !tasksTimer) loadTasks(); }, 10000);
+  // Nothing polls while the page is hidden; coming back refreshes at once (iOS freezes timers and then fires them in a burst).
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; const v = activeView(); if (v !== 'computers') loadHubData(true); if (v !== 'chat') refreshers[v]?.(); });
 })();
 </script>
 </body>

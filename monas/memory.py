@@ -127,7 +127,7 @@ async def fetch_notes(cfg: dict | None, query: str) -> MemoryResult:
     try:
         if not cfg or not cfg.get("command"):
             return done("unavailable", error="no memory command is set")
-        timeout = float(cfg.get("timeout", 8))
+        timeout = float(cfg.get("timeout", 1.5))
         max_snippets, max_chars = int(cfg.get("max_snippets", 5)), int(cfg.get("max_chars", 2000))
         payload = json.dumps({"query": (query or "")[:QUERY_MAX]}).encode()
         try:

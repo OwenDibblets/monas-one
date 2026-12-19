@@ -12,6 +12,7 @@ same name form a failover chain: the first one whose device is online wins.
 from __future__ import annotations
 
 import fnmatch
+import asyncio
 import hashlib
 import hmac
 import json
@@ -21,11 +22,33 @@ import time
 from pathlib import Path
 from typing import Any
 
+AUTO_NAMES = {"default", "auto"}   # a request for one of these (or none) lets the hub choose the model
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 CHANNEL_HEADER = "x-monas-channel"
 CLOUD_HOSTS = ("api.anthropic.com", "api.openai.com", "openrouter.ai", "generativelanguage.googleapis.com",
                "api.groq.com", "api.together.xyz", "api.mistral.ai", "api.deepseek.com")
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+MAX_CHANNEL = 1024   # bytes in a channel name; the hub and the chat store share this rule
+
+
+def check_channel_name(name: str) -> str:
+    """The one rule for a channel name, used by hub channels and by chat sync. Returns the stripped name.
+
+    Any text is fine (the chat store encodes it into a safe file name), but it must be real text
+    (no lone surrogates) and no longer than MAX_CHANNEL bytes.
+    """
+    if not isinstance(name, str):
+        raise ValueError("channel must be a text value")
+    name = name.strip()
+    try:
+        size = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("That channel name is not valid text")
+    if size > MAX_CHANNEL:
+        raise ValueError(f"That channel name is over {MAX_CHANNEL} bytes")
+    return name
 
 
 def is_cloud_url(url: str | None) -> bool:
@@ -90,7 +113,7 @@ def _norm(name: str | None) -> str:
 
 
 MEMORY_LIMITS = {"max_snippets": (5, 1, 20), "max_chars": (2000, 100, 20000)}
-MEMORY_TIMEOUT_DEFAULT, MEMORY_TIMEOUT_MAX = 8.0, 60.0
+MEMORY_TIMEOUT_DEFAULT, MEMORY_TIMEOUT_MAX = 1.5, 60.0
 
 
 def clean_memory(raw: Any) -> dict:
@@ -257,7 +280,7 @@ class HubConfig:
     def set_channel(self, name: str, local_only: "bool | None" = None, model: Any = _UNSET,
                     memory: bool | None = None) -> dict:
         """Create or update a channel. A field left out (None, or _UNSET for model) keeps its old value."""
-        name = (name or "").strip()
+        name = check_channel_name(name or "")
         if not name:
             raise ValueError("name is required")
         old_key = self._channel_key(name)
@@ -339,16 +362,50 @@ class Router:
         self.ttl = ttl
         self._at = 0.0
         self._devices: dict[str, dict] = {}
+        self._dirty = False                      # forget() was called: the next snapshot must be fresh
+        self._inflight: "asyncio.Task | None" = None
+        self.favs = None          # optional callable returning the favourite model ids (set by the server)
+
+    async def _refresh(self) -> dict[str, dict]:
+        listed = await self.registry.list(fresh=True)
+        devices = {d["id"]: d for d in listed}
+        self._devices, self._at, self._dirty = devices, time.monotonic(), False
+        return devices
+
+    def _start_refresh(self) -> "asyncio.Task":
+        """One probe at a time: callers that arrive while one runs share it."""
+        loop = asyncio.get_running_loop()
+        task = self._inflight
+        if task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(self._refresh())
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())   # never an unretrieved error
+            self._inflight = task
+        return task
 
     async def _snapshot(self, force: bool = False) -> dict[str, dict]:
-        if force or time.monotonic() - self._at > self.ttl or not self._devices:
-            listed = await self.registry.list()
-            self._devices = {d["id"]: d for d in listed}
-            self._at = time.monotonic()
+        """Stale-while-revalidate: an old snapshot is answered at once and refreshed in the background.
+        force=True (failover), a forget(), or no snapshot yet waits for a fresh probe."""
+        if force:
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(self._refresh())      # always a new probe, never a stale in-flight one
+            self._inflight = task
+            return await task
+        if self._dirty or not self._devices:
+            return await asyncio.shield(self._start_refresh())
+        if time.monotonic() - self._at > self.ttl:
+            self._start_refresh()
         return self._devices
+
+    async def prime(self) -> None:
+        """Probe once at startup so the first request finds a warm snapshot."""
+        try:
+            await asyncio.shield(self._start_refresh())
+        except Exception:
+            pass
 
     def forget(self) -> None:
         self._at = 0.0
+        self._dirty = True
 
     def _find(self, devices: dict[str, dict], ref: str) -> dict | None:
         if ref in devices:
@@ -365,15 +422,98 @@ class Router:
                 out.append(r)
         return out
 
+    def is_auto(self, model: "str | None", devices: "dict[str, dict] | None" = None) -> bool:
+        """True when the request asks for no particular model: nothing, "", "default" or "auto".
+        A model really called "default"/"auto" (a route or one a computer reports) still counts as a name."""
+        if model is not None and not isinstance(model, str):
+            return False
+        if model and model.strip().lower() not in AUTO_NAMES:
+            return False
+        if model:
+            if self.candidates(model):
+                return False
+            if any(model in (d.get("models") or []) for d in (devices or self._devices).values()):
+                return False
+        return True
+
     async def resolve(self, model: str | None, channel: str | None = None, force: bool = False,
                       force_local: bool = False, exclude: "set[str] | None" = None) -> dict:
-        """Return {"device", "upstream_model", "route"}.
+        """Return {"device", "upstream_model", "route"} (plus "auto_model" when the request asked for no particular model).
+
+        With no model (or "default"/"auto") the best available choice is made: see resolve_auto.
+        """
+        devices = await self._snapshot(force)
+        if self.is_auto(model, devices):
+            return await self.resolve_auto(channel, force=force, force_local=force_local, exclude=exclude)
+        return await self._resolve_named(model, channel, force, force_local, exclude)
+
+    async def resolve_auto(self, channel: str | None = None, force: bool = False, force_local: bool = False,
+                           exclude: "set[str] | None" = None) -> dict:
+        """Pick a model when the caller did not name one.
+
+        Order: a favourite on an online computer, else a model that is loaded right now on an online computer,
+        else any model on an online computer. Local-only rules and the failover `exclude` set apply as for a named model.
+        Only if nothing can serve does it raise, and then it says which computers are offline.
+        """
+        devices = await self._snapshot(force)
+        names = self.route_names()
+        for d in devices.values():
+            for m in d.get("models") or []:
+                if m not in names:
+                    names.append(m)
+        offline = sorted(d.get("name") or d.get("id") for d in devices.values() if d.get("state") != "online")
+        if not names:
+            if devices and not any(d.get("state") == "online" for d in devices.values()):
+                raise NoRoute("No computer is online, so no model can answer." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
+            raise NoRoute("No models found yet. Link a computer under Computers; its models appear on their own.", 404)
+        favs = []
+        try:
+            favs = list(self.favs() or []) if self.favs else []
+        except Exception:
+            favs = []
+        loaded: set[str] = set()
+        for d in devices.values():
+            if d.get("state") == "online":
+                loaded.update(d.get("loaded") or [])
+        tiers = [[m for m in favs if m in names],
+                 [m for m in names if m in loaded],
+                 names]
+        tried: set[str] = set()
+        worst: "NoRoute | None" = None
+        for tier in tiers:
+            for name in tier:
+                if name in tried:
+                    continue
+                tried.add(name)
+                try:
+                    hit = await self._resolve_named(name, channel, False, force_local, exclude, devices=devices)
+                except NoRoute as exc:
+                    if worst is None or exc.status == 403 and worst.status != 403:
+                        worst = exc
+                    continue
+                hit["auto_model"] = name
+                return hit
+        online = [d for d in devices.values() if d.get("state") == "online"]
+        if not online:
+            where = f" Offline: {', '.join(offline)}." if offline else ""
+            raise NoRoute("No computer is online, so no model can answer." + where, 503)
+        if worst is not None and worst.status == 403:
+            raise NoRoute(str(worst), 403)
+        if exclude and all((d.get("id") in exclude) for d in online):
+            raise NoRoute("Every online computer failed to answer." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
+        raise NoRoute("No online computer can serve a model right now." + (f" Offline: {', '.join(offline)}." if offline else ""), 503)
+
+    async def _resolve_named(self, model: str | None, channel: str | None = None, force: bool = False,
+                             force_local: bool = False, exclude: "set[str] | None" = None,
+                             devices: "dict[str, dict] | None" = None) -> dict:
+        """Return {"device", "upstream_model", "route"} for a named model.
 
         A model name you set up (a route) wins. Otherwise any model a computer reported by itself is
         used by its own name, so nothing has to be added by hand.
         Raises NoRoute when nothing knows this model (404) or nothing may serve it (403/503).
         """
-        devices = await self._snapshot(force)
+        if devices is None:
+            devices = await self._snapshot(force)
         options: list[tuple[dict, str | None, dict | None]] = []
         for r in self.candidates(model):
             dev = self._find(devices, r["device"])
@@ -409,7 +549,7 @@ class Router:
             return {"ok": False, "status": exc.status, "error": str(exc)}
         d = hit["device"]
         return {"ok": True, "routed": True, "device": d["name"], "device_id": d["id"],
-                "upstream_model": hit["upstream_model"] or model, "cloud": bool(d.get("cloud"))}
+                "upstream_model": hit["upstream_model"] or hit.get("auto_model") or model, "cloud": bool(d.get("cloud"))}
 
     def route_names(self) -> list[str]:
         seen: list[str] = []
@@ -440,7 +580,7 @@ def split_channel(request: dict, headers, config: "HubConfig | None" = None) -> 
     channel = headers.get(CHANNEL_HEADER) or from_body
     channel = str(channel).strip() if channel else None
     channel = channel or None
-    if config is not None and channel and body.get("model") in (None, "", "default"):
+    if config is not None and channel and body.get("model") in (None, "", "default", "auto"):
         default = config.default_model(channel)
         if default:
             body["model"] = default
