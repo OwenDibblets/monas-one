@@ -27,7 +27,7 @@ from .hub import flag_true, write_private
 
 PRESETS = ("messages", "documents", "plain")
 MAX_JOB_IMAGES = 300
-CHUNK_DEFAULT, CHUNK_MIN, CHUNK_MAX = 6, 1, 10
+CHUNK_DEFAULT, CHUNK_MIN, CHUNK_MAX = 1, 1, 10   # one picture per request: most vision models read several at once badly
 CHUNK_TIMEOUT = 300.0          # seconds one chunk may take (a cold model load can take a minute or more)
 RETRY_DELAY = 2.0
 TAIL_LINES = 20                # transcript lines shown to the model so it can skip screenshots that overlap
@@ -126,7 +126,25 @@ def clean_name(v: Any, what: str) -> str:
     return v
 
 
+_SPECIAL = re.compile(r"<\|[A-Za-z0-9_\-]{1,30}\|>")
+_REFUSAL = re.compile(r"^\s*(sorry|i'?m sorry|i am sorry|i cannot|i can'?t|i'?m unable|i am unable|as an ai)\b", re.I)
+
+
+def looks_broken(text: str) -> "str | None":
+    """Why this answer is not a transcript (a refusal, a loop of one line, stray end-of-text tokens), or None."""
+    t = text.strip()
+    if not t:
+        return "the model sent back nothing"
+    if _REFUSAL.match(t) and len(t) < 600:
+        return "the model refused instead of reading the picture: " + t[:100]
+    lines = [ln.strip() for ln in t.split("\n") if ln.strip()]
+    if len(lines) >= 4 and len(set(lines)) <= max(1, len(lines) // 4):
+        return "the model repeated one line over and over: " + lines[0][:80]
+    return None
+
+
 def clean_output(text: str) -> str:
+    text = _SPECIAL.sub("", text or "")
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     text = _FENCE.sub("", text).strip()
     return "\n".join(line.rstrip() for line in text.split("\n"))
@@ -464,8 +482,9 @@ class BatchEngine:
                 res = await asyncio.wait_for(
                     self.call(messages, job["model"], job["channel"], bool(job["local_only"])), self.timeout)
                 text = clean_output(res.get("text") or "")
-                if not text:
-                    raise ValueError("the model sent back nothing")
+                why = looks_broken(text)
+                if why:
+                    raise ValueError(why)
                 job["model_used"] = res.get("model") or job["model_used"]
                 lines = text.split("\n")
                 if job["preset"] == "messages":

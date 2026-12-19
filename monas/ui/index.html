@@ -2486,7 +2486,7 @@ const estTokens = (chars) => Math.ceil(chars / 3.5);
 const fmtTok = (n) => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
 const fmtMB = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 const jobActive = (j) => j.status === 'queued' || j.status === 'running';
-const jobRead = (j) => Math.min(j.images, (j.done_chunks || 0) * (j.chunk || 1));
+const jobRead = (j) => { const n = Math.min(j.images, (j.done_chunks || 0) * (j.chunk || 1)); return Math.max(0, n - (j.errors || []).reduce((a, e) => a + Math.max(0, (e.to || 0) - (e.from || 0) + 1), 0)); };
 const STATUS_WORD = { queued: 'waiting', running: 'running', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 
 /* ---- jobs: load, poll while one runs (not while the page is hidden), and show it ---- */
@@ -2577,7 +2577,7 @@ function openImportSheet() {
   const model = el('select', { id: 'bmodel', 'aria-label': 'Vision model' }, el('option', { value: '' }, 'Auto (picks a vision model)'), ...vis.map(id => el('option', { value: id }, `${id}  ·  IMAGES`)));
   const local = el('input', { type: 'checkbox', id: 'blocal' }); local.checked = true; if (chLocked) local.disabled = true;
   const del = el('input', { type: 'checkbox', id: 'bdel' }); del.checked = true;
-  const chunk = el('input', { type: 'number', id: 'bchunk', min: '1', max: '10', value: '6', inputmode: 'numeric', 'aria-label': 'Screenshots per request' });
+  const chunk = el('input', { type: 'number', id: 'bchunk', min: '1', max: '10', value: '1', inputmode: 'numeric', 'aria-label': 'Screenshots per request' });
   const err = el('div', { class: 'berr', role: 'alert', hidden: '' });
   const prog = el('div', { class: 'bprog', hidden: '' }, el('div', { class: 'bptxt mono', id: 'bptxt' }), el('div', { class: 'pbar' }, el('i', {})));
   const go = el('button', { class: 'btn primary', type: 'button', id: 'bgo', disabled: '' }, 'Start import');
@@ -2647,7 +2647,7 @@ function openImportSheet() {
     const bad = ids.filter(x => !x).length;
     if (bad) { F.busy = false; F.failed = bad; prog.hidden = true; err.hidden = false; err.textContent = `${bad} screenshot${bad > 1 ? 's' : ''} could not be prepared or uploaded. Check the connection and retry; the rest are already on the hub.`; paint(); return; }
     $('#bptxt').textContent = 'Starting';
-    const reqBody = { images: ids, preset: preset.value, model: model.value, chunk: Math.max(1, Math.min(10, parseInt(chunk.value, 10) || 6)), local_only: chLocked || local.checked, delete_images: del.checked };
+    const reqBody = { images: ids, preset: preset.value, model: model.value, chunk: Math.max(1, Math.min(10, parseInt(chunk.value, 10) || 1)), local_only: chLocked || local.checked, delete_images: del.checked };
     if (channel) reqBody.channel = channel;
     if (preset.value === 'messages') { if (me.value.trim()) reqBody.me_name = me.value.trim(); if (them.value.trim()) reqBody.them_name = them.value.trim(); }
     try {
@@ -2662,7 +2662,7 @@ function openImportSheet() {
     names,
     el('label', { class: 'check' }, local, chLocked ? 'Local only (this channel is local only)' : 'Local only: never send to a cloud model'),
     el('label', { class: 'check' }, del, 'Delete the screenshots from the hub when done'),
-    el('details', { class: 'fold' }, el('summary', {}, 'Advanced'), el('div', { class: 'fl2' }, el('label', { class: 'fl' }, 'Screenshots per request', chunk), el('p', { class: 'help' }, 'Fewer is slower and more careful. 6 suits most models. Large pictures are shrunk to 1280 px before they are sent.'))),
+    el('details', { class: 'fold' }, el('summary', {}, 'Advanced'), el('div', { class: 'fl2' }, el('label', { class: 'fl' }, 'Screenshots per request', chunk), el('p', { class: 'help' }, 'One at a time is slowest but the most reliable; many vision models read several pictures badly. Try 2 to 4 only with a model that handles them well. Large pictures are shrunk to 1280 px before they are sent.'))),
     err, prog, el('div', { class: 'acts' }, cancel, go));
   paint();
 }

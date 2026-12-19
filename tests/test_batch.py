@@ -637,3 +637,13 @@ def test_400_splits_the_chunk_until_it_fits(hub):
     text = hub.c.get(f"/api/batch/docs/{j['transcript_id']}").text
     for n in range(1, 7):
         assert f"hello {n}" in text
+
+
+def test_broken_output_is_detected():
+    from monas.batch import clean_output, looks_broken
+    assert clean_output("Me: hi<|end|><|end|>") == "Me: hi"
+    assert looks_broken("Sorry, I cannot answer this question. The image provided is a screenshot.")
+    assert looks_broken("\n".join(["Them: same"] * 8))
+    assert looks_broken("   ")
+    assert looks_broken("Me: hi\nThem: hello\nMe: how are you\nThem: fine") is None
+    assert looks_broken("Them: Sorry, I cannot make it tonight\nMe: ok") is None
