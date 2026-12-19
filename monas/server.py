@@ -7,31 +7,54 @@ channels, and serves the web app. Engines (qengine, Strata, LM Studio, cloud API
 from __future__ import annotations
 
 import asyncio
+import gzip
+import hashlib
 import json
+import re
 import socket
 import time
 import uuid
 from collections import deque
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.datastructures import Headers, MutableHeaders
 
 from . import __version__
+from . import chatstore
 from . import discovery
+from .blobs import MAX_BLOB, BlobError
+from .chatstore import MAX_BODY, ChatError, ChatStore, norm_channel, sse_stream
 from .devices import DeviceRegistry, normalize_url
 from . import memory as mem
-from .hub import (HubConfig, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
+from .hub import (HubConfig, MEMORY_TIMEOUT_DEFAULT, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
                   machine_host_names, needs_auth, split_channel)
 from .parser import StreamSplitter, parse_reply
 from .tasks import TaskStore
 from .updater import Updater
-from .upstream import Completion, Upstream
+from .upstream import Completion, NoVision, Upstream
 
 UI_DIR = Path(__file__).parent / "ui"
+CHAT_BODY_LIMIT = 24 * 1024 * 1024   # /v1/chat/completions only: room for 4 pictures with their text and history
+NO_VISION_TEXT = "This model can't read images. Pick a vision model."
+_DATA_URL = re.compile(r"data:([A-Za-z0-9.+/-]{1,40});base64,([A-Za-z0-9+/=_-]{64,})")
+LOG_MAX = 1000
+
+
+def redact(text: str) -> str:
+    """Make a string safe for the log: a data: URL becomes a short note and long text is cut."""
+    text = _DATA_URL.sub(lambda m: f"data:{m.group(1)};base64,<{len(m.group(2))} chars>", text)
+    return text if len(text) <= LOG_MAX else text[:LOG_MAX] + f"... ({len(text) - LOG_MAX} more characters)"
+
+
+class BodyTooLarge(HTTPException):
+    def __init__(self):
+        super().__init__(413, "Request body is over 24 MB")
 LOCAL_HEADER = "x-monas-local-only"
+MEMORY_BREAKER_SECONDS = 30.0
 PLACEHOLDER = (
     "<!doctype html><title>monas one</title><body style='font-family:system-ui;padding:2rem'>"
     "<h1>monas one is running</h1><p>The UI files are missing. The API still works at "
@@ -53,7 +76,7 @@ class LogBuffer:
         self._next = 1
 
     def add(self, level: str, msg: str) -> int:
-        self._entries.append({"id": self._next, "ts": time.time(), "level": level, "msg": msg})
+        self._entries.append({"id": self._next, "ts": time.time(), "level": level, "msg": redact(str(msg))})
         self._next += 1
         return self._next - 1
 
@@ -66,7 +89,7 @@ def _err(status: int, message: str, kind: str = "bad_request") -> JSONResponse:
 
 
 def _chunk(cid: str, model: str, delta: dict, finish: str | None = None, usage: dict | None = None,
-           timings: dict | None = None) -> str:
+           timings: dict | None = None, extra: dict | None = None) -> str:
     body = {
         "id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
@@ -75,6 +98,8 @@ def _chunk(cid: str, model: str, delta: dict, finish: str | None = None, usage: 
         body["usage"] = usage
     if timings:
         body["timings"] = timings
+    if extra:
+        body.update(extra)
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
 
 
@@ -111,6 +136,47 @@ def _finish(comp: Completion, tool_calls: list) -> str:
     return comp.finish_reason if comp.finish_reason in ("stop", "length") else "stop"
 
 
+KEEPALIVE = ": keep-alive\n\n"          # an SSE comment: ignored by clients, but bytes on the wire
+KEEPALIVE_SECONDS = 10.0                # how long a stream may be silent before one is sent
+SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
+
+
+async def with_keepalive(agen, every: "float | None" = None):
+    """Pass an async generator of SSE text through, adding a comment line whenever it is silent for `every` seconds."""
+    every = KEEPALIVE_SECONDS if every is None else every
+    it = agen.__aiter__()
+    pending = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(it.__anext__())
+            done, _ = await asyncio.wait({pending}, timeout=every)
+            if not done:
+                yield KEEPALIVE
+                continue
+            try:
+                item = pending.result()
+            except StopAsyncIteration:
+                pending = None
+                break
+            pending = None
+            yield item
+    finally:
+        if pending is not None:
+            if not pending.done():
+                pending.cancel()
+            try:
+                await pending
+            except BaseException:
+                pass
+        aclose = getattr(agen, "aclose", None)
+        if aclose is not None:
+            try:
+                await aclose()
+            except Exception:
+                pass
+
+
 def _resolve(comp: Completion, tools) -> tuple[str, str, list]:
     """Return (reasoning, content, tool_calls), parsing raw text so tool calls always come out structured."""
     if comp.tool_calls:
@@ -138,10 +204,22 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     router = Router(hub, devices)
     upstreams: dict = {}
     tasks = TaskStore(data_dir / "tasks.json")
+    chats = ChatStore(data_dir / "chat")
+
+    def _favs() -> list:
+        """Favourite model ids from the synced settings (the first choice when a request names no model)."""
+        try:
+            v = json.loads((chats.prefs.get("values", {}).get("favs") or {}).get("v") or "[]")
+            return [m for m in v if isinstance(m, str)] if isinstance(v, list) else []
+        except ValueError:
+            return []
+    router.favs = _favs
     running: set = set()
+    memory_breaker = {"until": 0.0}
 
     app = FastAPI(title="monas one", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.devices, app.state.router, app.state.logs = hub, devices, router, logs
+    app.state.chats = chats
 
     def upstream_for(hit: dict) -> Upstream:
         dev = hit["device"]
@@ -166,10 +244,20 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         """
         if not hub.has_memory(channel):
             return messages, None
+        if time.monotonic() < memory_breaker["until"]:
+            return messages, "unavailable"   # the memory host failed a moment ago: do not make this request wait again
         res = await mem.fetch_notes(hub.memory, mem.last_user_text(messages))
+        memory_breaker["until"] = time.monotonic() + MEMORY_BREAKER_SECONDS if res.status == "unavailable" else 0.0
         if res.status == "used":
             return mem.inject(messages, res.snippets), "used"
         return messages, res.status
+
+    def use_auto(req: dict, hit: dict, asked: "str | None" = None) -> None:
+        """When the hub chose the model (the request named none), write the choice into the request.
+        hit["asked"] remembers what was asked, so a failover chooses again instead of insisting on the same model."""
+        if hit.get("auto_model"):
+            hit["asked"] = req.get("model") if asked is None else asked
+            req["model"] = hit["auto_model"]
 
     async def complete_with_failover(req: dict, hit: dict, channel: str | None, force_local: bool):
         """Complete on the chosen device; if it cannot be reached, drop the stale probe and try the next route once."""
@@ -180,20 +268,17 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 raise
         logs.add("error", f"{hit['device']['name']}: could not connect; trying the next route")
         router.forget()
-        hit = await router.resolve(req.get("model"), channel, force=True, force_local=force_local,
-                                   exclude={hit["device"]["id"]})
+        asked = hit.get("asked") if hit.get("auto_model") else req.get("model")
+        hit = await router.resolve(asked, channel, force=True, force_local=force_local, exclude={hit["device"]["id"]})
+        use_auto(req, hit, asked)
         return await upstream_for(hit).complete(req), hit
 
     async def run_completion(messages: list, model: str | None, channel: str | None, force_local: bool) -> dict:
         """One non-streaming completion through the router, used by tasks."""
         _, req = split_channel({"model": model, "messages": messages, "channel": channel}, {}, hub)
-        if not req.get("model"):
-            names = await router.all_names()
-            if not names:
-                raise NoRoute("No models found yet. Link a computer under Computers.", 404)
-            req["model"] = names[0]
         force_local = force_local or hub.has_memory(channel)
-        hit = await router.resolve(req["model"], channel, force_local=force_local)
+        hit = await router.resolve(req.get("model"), channel, force_local=force_local)
+        use_auto(req, hit)
         req["messages"], _ = await prepare_memory(req["messages"], channel)
         comp, hit = await complete_with_failover(req, hit, channel, force_local)
         reasoning, content, _calls = _resolve(comp, None)
@@ -236,59 +321,163 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return netloc != (request.headers.get("host") or "").strip().lower()
         return False
 
-    @app.middleware("http")
-    async def guard(request: Request, call_next):
-        """Bearer-token check for /v1 and /api once a token is set. This computer's own window is exempt."""
-        if needs_auth(request.url.path):
-            has_token = hub.has_token and hub.check_token(bearer(request.headers))
-            if not has_token and _cross_site(request):
-                logs.add("error", f"{request.method} {request.url.path} 403 (cross-site request)")
-                return JSONResponse({"error": {"message": "Cross-site requests are not allowed", "type": "forbidden"}},
-                                    status_code=403)
-            host = request.client.host if request.client else None
-            direct = is_direct_loopback(host, request.headers)
-            has_valid_token = hub.has_token and hub.check_token(bearer(request.headers))
-            if hub.has_token and not direct and not has_valid_token:
-                logs.add("error", f"{request.method} {request.url.path} 401 (missing or wrong token)")
-                return JSONResponse({"error": {"message": "Missing or wrong token", "type": "unauthorized"}},
-                                    status_code=401, headers={"WWW-Authenticate": "Bearer"})
-            # Loopback with no token is trusted only if the Host header names this machine (DNS rebinding).
-            if direct and not has_valid_token and not host_allowed(request.headers.get("host"), machine_host_names()):
-                logs.add("error", f"{request.method} {request.url.path} 403 (unexpected Host header)")
-                return JSONResponse({"error": {"message": "Unexpected Host header", "type": "forbidden"}},
-                                    status_code=403)
-        return await call_next(request)
+    def _reject(request: Request, status: int, why: str, message: str, kind: str, headers: dict | None = None):
+        logs.add("error", f"{request.method} {request.url.path} {status} ({why})")
+        return JSONResponse({"error": {"message": message, "type": kind}}, status_code=status, headers=headers)
 
-    @app.middleware("http")
-    async def log_v1(request: Request, call_next):
-        if not request.url.path.startswith("/v1/"):
-            return await call_next(request)
-        t0 = time.perf_counter()
+    def _guard(request: Request):
+        """Bearer-token check for /v1 and /api once a token is set. This computer's own window is exempt.
+        Returns a rejection response, or None to let the request through."""
+        has_token = hub.has_token and hub.check_token(bearer(request.headers))
+        if not has_token and _cross_site(request):
+            return _reject(request, 403, "cross-site request", "Cross-site requests are not allowed", "forbidden")
+        host = request.client.host if request.client else None
+        direct = is_direct_loopback(host, request.headers)
+        has_valid_token = hub.has_token and hub.check_token(bearer(request.headers))
+        if hub.has_token and not direct and not has_valid_token:
+            return _reject(request, 401, "missing or wrong token", "Missing or wrong token", "unauthorized",
+                           {"WWW-Authenticate": "Bearer"})
+        # Loopback with no token is trusted only if the Host header names this machine (DNS rebinding).
+        if direct and not has_valid_token and not host_allowed(request.headers.get("host"), machine_host_names()):
+            return _reject(request, 403, "unexpected Host header", "Unexpected Host header", "forbidden")
+        return None
+
+    class HubMiddleware:
+        """One pure-ASGI layer: the auth/CSRF/Host guard for /v1 and /api, the /v1 request log line, and the
+        no-cache header on event streams. (Two BaseHTTPMiddleware layers cost about 1 ms plus ~36 us per streamed chunk.)"""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                return await self.inner(scope, receive, send)
+            path = scope.get("path", "")
+            guarded = needs_auth(path)
+            if not path.startswith("/v1/"):
+                if guarded:
+                    denied = _guard(Request(scope))
+                    if denied is not None:
+                        return await denied(scope, receive, send)
+                return await self.inner(scope, receive, send)
+            request = Request(scope)
+            t0 = time.perf_counter()
+            started_response = False
+            if path == "/v1/chat/completions" and scope.get("method") == "POST":
+                declared = request.headers.get("content-length")
+                if declared and declared.isdigit() and int(declared) > CHAT_BODY_LIMIT:
+                    denied = _reject(request, 413, "body too large", "Request body is over 24 MB", "too_large")
+                    return await denied(scope, receive, send)
+                seen = 0
+                inner_receive = receive
+
+                async def receive(inner_receive=inner_receive):   # noqa: F811 - counts the bytes of a body with no length
+                    nonlocal seen
+                    msg = await inner_receive()
+                    if msg["type"] == "http.request":
+                        seen += len(msg.get("body", b""))
+                        if seen > CHAT_BODY_LIMIT:
+                            raise BodyTooLarge()
+                    return msg
+
+            async def send_logged(message):
+                nonlocal started_response
+                if message["type"] == "http.response.start" and not started_response:
+                    started_response = True
+                    state = request.state
+                    headers = MutableHeaders(scope=message)
+                    extra = ""
+                    if hasattr(state, "tools"):
+                        extra = f" tools={state.tools} calls={getattr(state, 'calls', 0)}"
+                    if getattr(state, "via", None):
+                        extra += f" via={state.via}"
+                    if getattr(state, "gen_tps", None):
+                        extra += f" {state.gen_tps} tok/s"
+                    for k, v in (getattr(state, "resp_headers", None) or {}).items():
+                        headers[k] = v
+                    if headers.get("content-type", "").startswith("text/event-stream"):
+                        headers["Cache-Control"] = "no-cache"
+                        headers["X-Accel-Buffering"] = "no"
+                    status = message["status"]
+                    logs.add("error" if status >= 400 else "info",
+                             f"{request.method} {path} {status} {int((time.perf_counter() - t0) * 1000)}ms{extra}")
+                await send(message)
+
+            try:
+                denied = _guard(request)
+                if denied is not None:
+                    return await denied(scope, receive, send_logged)
+                await self.inner(scope, receive, send_logged)
+            except Exception as exc:
+                if not started_response:
+                    logs.add("error", f"{request.method} {path} 500 {exc.__class__.__name__}")
+                raise
+
+    app.add_middleware(HubMiddleware)
+
+    # ---- the web app: gzip and cache headers for the UI only (never /api or /v1: that would delay streamed tokens)
+    _static: dict = {}
+    _versioned = re.compile(r"(/ui/(?:fonts|brand)/[A-Za-z0-9._-]+)(?![A-Za-z0-9._?-])")
+    _squeeze = {".html", ".svg", ".webmanifest", ".css", ".js", ".json", ".txt"}
+
+    def _static_entry(file: Path, is_index: bool = False):
         try:
-            response = await call_next(request)
-        except Exception as exc:
-            logs.add("error", f"{request.method} {request.url.path} 500 {exc.__class__.__name__}")
-            raise
-        extra = ""
-        if hasattr(request.state, "tools"):
-            extra = f" tools={request.state.tools} calls={getattr(request.state, 'calls', 0)}"
-        if getattr(request.state, "via", None):
-            extra += f" via={request.state.via}"
-        if getattr(request.state, "gen_tps", None):
-            extra += f" {request.state.gen_tps} tok/s"
-        for k, v in (getattr(request.state, "resp_headers", None) or {}).items():
-            response.headers[k] = v
-        level = "error" if response.status_code >= 400 else "info"
-        logs.add(level, f"{request.method} {request.url.path} {response.status_code} {int((time.perf_counter() - t0) * 1000)}ms{extra}")
-        return response
+            st = file.stat()
+        except OSError:
+            return None
+        key = (str(file), is_index)
+        hit = _static.get(key)
+        if hit and hit[0] == (st.st_mtime_ns, st.st_size):
+            return hit[1]
+        raw = file.read_bytes()
+        if is_index:   # fonts and brand files get ?v=<version> so they can be cached forever and still update
+            raw = _versioned.sub(lambda m: f"{m.group(1)}?v={__version__}", raw.decode("utf-8")).encode("utf-8")
+        tag = hashlib.sha1(raw).hexdigest()[:20]
+        squeezed = gzip.compress(raw, 6, mtime=0) if (is_index or file.suffix.lower() in _squeeze) and len(raw) > 600 else None
+        import mimetypes
+        ctype = "text/html; charset=utf-8" if is_index or file.suffix == ".html" else (
+            "image/svg+xml" if file.suffix == ".svg" else mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+        entry = {"raw": raw, "gz": squeezed, "etag": tag, "type": ctype}
+        _static[key] = ((st.st_mtime_ns, st.st_size), entry)
+        return entry
 
-    @app.get("/", include_in_schema=False)
-    async def index():
-        page = UI_DIR / "index.html"
-        return FileResponse(page) if page.is_file() else HTMLResponse(PLACEHOLDER)
+    def _static_response(request: Request, entry: dict, immutable: bool):
+        cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+        wants_gzip = entry["gz"] is not None and "gzip" in request.headers.get("accept-encoding", "").lower()
+        etag = f'"{entry["etag"]}{"-gz" if wants_gzip else ""}"'
+        headers = {"ETag": etag, "Cache-Control": cache, "Vary": "Accept-Encoding"}
+        if wants_gzip:
+            headers["Content-Encoding"] = "gzip"
+        theirs = request.headers.get("if-none-match")
+        if theirs and (theirs.strip() == "*" or etag in [t.strip().removeprefix("W/") for t in theirs.split(",")]):
+            return Response(status_code=304, headers=headers)
+        body = entry["gz"] if wants_gzip else entry["raw"]
+        headers["Content-Length"] = str(len(body))
+        return Response(None if request.method == "HEAD" else body, media_type=entry["type"], headers=headers)
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    async def index(request: Request):
+        entry = _static_entry(UI_DIR / "index.html", is_index=True)
+        if entry is None:
+            return HTMLResponse(PLACEHOLDER)
+        return _static_response(request, entry, immutable=False)
+
+    @app.api_route("/ui/{rel:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def ui_file(rel: str, request: Request):
+        base = UI_DIR.resolve()
+        try:
+            file = (base / rel).resolve()
+        except (OSError, ValueError):
+            raise HTTPException(404, "Not Found")
+        if base not in file.parents or not file.is_file():
+            raise HTTPException(404, "Not Found")
+        entry = _static_entry(file)
+        if entry is None:
+            raise HTTPException(404, "Not Found")
+        top = file.relative_to(base).parts[0]
+        return _static_response(request, entry, immutable=top in ("fonts", "brand") and "v" in request.query_params)
 
     UI_DIR.mkdir(parents=True, exist_ok=True)
-    app.mount("/ui", StaticFiles(directory=UI_DIR), name="ui")
 
     # ---- updates ----------------------------------------------------------
     updater = Updater(data_dir, __version__)
@@ -341,17 +530,78 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             running.add(job)
             job.add_done_callback(running.discard)
 
+    @app.on_event("startup")
+    async def _prime_router():
+        # Probe the computers once now, so the first request does not pay for it.
+        job = asyncio.get_running_loop().create_task(router.prime())
+        running.add(job)
+        job.add_done_callback(running.discard)
+
     @app.get("/health")
     async def health():
         return {"ok": True, "app": "monas one", "version": __version__}
 
     # ---- status, metrics, logs -----------------------------------------
-    @app.get("/api/status")
-    async def status():
-        listed = await devices.list()
+    def _status_of(listed: list) -> dict:
         return {"version": __version__, "hostname": socket.gethostname(), "port": port,
                 "uptime_s": round(time.time() - started, 1), "devices": len(listed),
                 "online": sum(1 for d in listed if d["state"] == "online"), "routes": len(hub.routes)}
+
+    def _model_list(names: list) -> dict:
+        return {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "monas"} for n in names]}
+
+    def _json_tagged(request: Request, payload: dict, ignore: tuple = ()):
+        """JSON with an ETag so a poll whose answer did not change gets a 304 and no body."""
+        body = json.dumps(payload, separators=(",", ":"), default=str).encode()
+        seen = json.loads(body) if ignore else None
+        if seen is not None:
+            for path in ignore:
+                node = seen
+                for key in path[:-1]:
+                    node = node.get(key, {}) if isinstance(node, dict) else {}
+                if isinstance(node, dict):
+                    node.pop(path[-1], None)
+        tag = '"' + hashlib.sha1(json.dumps(seen if seen is not None else payload, sort_keys=True, default=str).encode()).hexdigest()[:20] + '"'
+        headers = {"ETag": tag, "Cache-Control": "no-cache"}
+        theirs = request.headers.get("if-none-match")
+        if theirs and tag in [t.strip().removeprefix("W/") for t in theirs.split(",")]:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/status")
+    async def status():
+        return _status_of(await devices.list())
+
+    @app.get("/api/boot")
+    async def boot(request: Request):
+        """Everything the app needs for its first screen in one answer (status, hub, devices, models, tasks)."""
+        listed = await devices.list()
+        names = router.route_names()
+        for d in listed:
+            for m in d.get("models") or []:
+                if m not in names:
+                    names.append(m)
+        return _json_tagged(request, {"status": _status_of(listed), "hub": hub.view(), "devices": listed,
+                                      "models": _model_list(names), "tasks": tasks.listing()},
+                            ignore=(("status", "uptime_s"),))
+
+    @app.post("/api/warm")
+    async def warm(payload: dict | None = None):
+        """Open the connection to the computer that would answer, so the first message does not pay for it."""
+        payload = payload or {}
+        t0 = time.perf_counter()
+        try:
+            channel = payload.get("channel") if isinstance(payload.get("channel"), str) else None
+            model = payload.get("model") if isinstance(payload.get("model"), str) else None
+            if not model and channel:
+                model = hub.default_model(channel)
+            hit = await router.resolve(model, channel, force_local=hub.has_memory(channel))
+            await upstream_for(hit).warm()
+            return {"ok": True, "device": hit["device"]["name"], "ms": int((time.perf_counter() - t0) * 1000)}
+        except NoRoute as exc:
+            return {"ok": False, "error": str(exc), "ms": int((time.perf_counter() - t0) * 1000)}
+        except Exception as exc:
+            return {"ok": False, "error": exc.__class__.__name__, "ms": int((time.perf_counter() - t0) * 1000)}
 
     @app.get("/api/metrics")
     async def metrics_view(limit: int = 60):
@@ -370,8 +620,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     # ---- computers ------------------------------------------------------
     @app.get("/api/devices")
-    async def list_devices():
-        return {"devices": await devices.list()}
+    async def list_devices(request: Request):
+        return _json_tagged(request, {"devices": await devices.list()})
 
     @app.post("/api/devices")
     async def add_device(payload: dict, request: Request):
@@ -385,7 +635,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         except ValueError as exc:
             return _err(400, str(exc))
         router.forget()
-        probed = [d for d in await devices.list() if d["id"] == device["id"]]
+        probed = [d for d in await devices.list(fresh=True, store=False) if d["id"] == device["id"]]
         return probed[0] if probed else device
 
     @app.get("/api/providers")
@@ -450,8 +700,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     # ---- tasks ------------------------------------------------------------
     @app.get("/api/tasks")
-    async def list_tasks():
-        return {"tasks": tasks.listing()}
+    async def list_tasks(request: Request):
+        return _json_tagged(request, {"tasks": tasks.listing()})
 
     @app.get("/api/tasks/{task_id}")
     async def get_task(task_id: str):
@@ -545,13 +795,15 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     @app.get("/api/hub/memory")
     async def get_memory(request: Request):
         _privileged(request)
-        return hub.memory or {"command": [], "timeout": 8.0, "max_snippets": 5, "max_chars": 2000}
+        return hub.memory or {"command": [], "timeout": MEMORY_TIMEOUT_DEFAULT, "max_snippets": 5, "max_chars": 2000}
 
     @app.put("/api/hub/memory")
     async def put_memory(payload: dict, request: Request):
         _privileged(request)
         try:
-            return hub.set_memory(payload)
+            out = hub.set_memory(payload)
+            memory_breaker["until"] = 0.0
+            return out
         except ValueError as exc:
             return _err(400, str(exc))
 
@@ -584,10 +836,134 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return _err(400, "channel must be a text value")
         return await router.dry_run(str(payload.get("model") or ""), payload.get("channel") or None)
 
+    # ---- chat sync: the hub keeps every chat and your synced settings ----
+    @app.exception_handler(BodyTooLarge)
+    async def body_too_large(request: Request, exc: BodyTooLarge):
+        return _err(413, "Request body is over 24 MB", "too_large")
+
+    @app.exception_handler(ChatError)
+    async def chat_error(request: Request, exc: ChatError):
+        return _err(exc.status, exc.message, exc.kind)
+
+    async def json_body(request: Request) -> dict:
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_BODY:
+            raise ChatError(413, "Request body is over 1 MB")
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > MAX_BODY:
+                raise ChatError(413, "Request body is over 1 MB")
+        try:
+            body = chatstore.loads(bytes(raw) or b"{}")
+        except (ValueError, RecursionError):   # includes NaN/Infinity and bad UTF-8
+            raise ChatError(400, "Body must be JSON (no NaN or Infinity)")
+        if not isinstance(body, dict):
+            raise ChatError(400, "Body must be a JSON object")
+        try:
+            ok = chatstore.wellformed(body)
+        except RecursionError:
+            ok = False
+        if not ok:
+            raise ChatError(400, "Body has a lone surrogate, a number that is not finite, or is nested too deeply")
+        return body
+
+    def int_param(request: Request, name: str, default, low: int, high: "int | None" = None):
+        raw = request.query_params.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            v = int(raw)
+        except ValueError:
+            raise ChatError(400, f"{name} must be a whole number")
+        if v < low:
+            raise ChatError(400, f"{name} must be at least {low}")
+        return min(v, high) if high else v
+
+    @app.get("/api/chat/changes")
+    async def chat_changes(request: Request):
+        return chats.changes(int_param(request, "since", 0, 0), int_param(request, "limit", 500, 1, 1000))
+
+    @app.get("/api/chat/events")
+    async def chat_events(request: Request):
+        since = int_param(request, "since", None, 0)
+        if since is None and request.headers.get("last-event-id", "").isdigit():
+            since = int(request.headers["last-event-id"])
+        return StreamingResponse(sse_stream(chats, since), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/chat/{ch}/messages")
+    async def chat_messages(ch: str, request: Request):
+        raw = request.query_params.get("before_seq")
+        try:
+            before = float(raw) if raw not in (None, "") else None
+            if before is not None and before != before:
+                raise ValueError
+        except ValueError:
+            raise ChatError(400, "before_seq must be a number")
+        return chats.messages(norm_channel(ch), before, int_param(request, "limit", 200, 1, 500))
+
+    @app.put("/api/chat/blob")
+    async def blob_put(request: Request):
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_BLOB:
+            raise ChatError(413, "Images can be at most 8 MB")
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > MAX_BLOB:
+                raise ChatError(413, "Images can be at most 8 MB")
+        try:
+            return chats.blobs.put(bytes(raw))
+        except BlobError as exc:
+            kind = {413: "too_large", 415: "unsupported_type"}.get(exc.status, "bad_request")
+            return _err(exc.status, exc.message, kind)
+
+    @app.get("/api/chat/blob/{blob_id}")
+    async def blob_get(blob_id: str):
+        hit = chats.blobs.get(blob_id)
+        if hit is None:
+            return _err(404, "No such image", "not_found")
+        data, mime = hit
+        return Response(data, media_type=mime, headers={
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+            "Cache-Control": "private, max-age=31536000, immutable", "Content-Disposition": "inline"})
+
+    @app.put("/api/chat/{ch}/messages/{mid}")
+    async def chat_put(ch: str, mid: str, request: Request):
+        msg, created = chats.put(ch, mid, await json_body(request))
+        return JSONResponse({"rev": msg["rev"], "msg": msg}, status_code=201 if created else 200)
+
+    @app.patch("/api/chat/{ch}/messages/{mid}")
+    async def chat_patch(ch: str, mid: str, request: Request):
+        msg = chats.patch(ch, mid, await json_body(request))
+        return {"rev": msg["rev"], "msg": msg}
+
+    @app.post("/api/chat/{ch}/clear")
+    async def chat_clear(ch: str):
+        n = chats.clear(ch)
+        return {"rev": chats.rev, "cleared": n}
+
+    @app.post("/api/chat/import")
+    async def chat_import(request: Request):
+        body = await json_body(request)
+        threads, device = body.get("threads"), body.get("device", "")
+        if not isinstance(threads, dict) or not isinstance(device, str):
+            raise ChatError(400, "Send {device, threads: {channel: [messages]}}")
+        return chats.import_threads(device[:64], threads)
+
+    @app.get("/api/prefs")
+    async def prefs_get():
+        return chats.prefs
+
+    @app.put("/api/prefs")
+    async def prefs_put(request: Request):
+        return chats.put_prefs(await json_body(request))
+
     # ---- the OpenAI-compatible address apps use --------------------------
     @app.get("/v1/models")
     async def models():
-        return {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "monas"} for n in await router.all_names()]}
+        return _model_list(await router.all_names())
 
     @app.post("/v1/chat/completions")
     async def chat(request: dict, http: Request):
@@ -605,6 +981,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             force_local = True  # memory notes never leave this network
         try:
             hit = await router.resolve(request.get("model"), channel, force_local=force_local)
+            use_auto(request, hit)
         except NoRoute as exc:
             kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
             return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
@@ -630,9 +1007,9 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
         # Plain chat streams live. Tool requests are buffered so tool calls can be parsed.
         if stream and not tools:
-            async def live():
+            async def produce():
+                """The reply as (kind, text) pieces: reasoning, content, error, then ('end', timings)."""
                 nonlocal hit, backend
-                yield _chunk(cid, model, {"role": "assistant", "content": ""})
                 splitter = StreamSplitter(in_think=False)
                 first, pieces, retried = None, 0, False
                 while True:
@@ -642,7 +1019,11 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                                 pieces += 1
                                 first = first or time.perf_counter()
                             for kind, text in splitter.feed(piece):
-                                yield _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
+                                yield kind, text
+                        break
+                    except NoVision:
+                        logs.add("error", f"{hit['device']['name']}: this model cannot read images")
+                        yield "novision", NO_VISION_TEXT
                         break
                     except httpx.HTTPError as exc:
                         if connect_failed(exc) and not retried and pieces == 0:
@@ -651,33 +1032,138 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                             logs.add("error", f"{hit['device']['name']}: could not connect; trying the next route")
                             router.forget()
                             try:
-                                hit = await router.resolve(request.get("model"), channel, force=True,
-                                                           force_local=force_local, exclude={hit["device"]["id"]})
+                                again = hit.get("asked") if hit.get("auto_model") else request.get("model")
+                                hit = await router.resolve(again, channel, force=True, force_local=force_local,
+                                                           exclude={hit["device"]["id"]})
+                                use_auto(request, hit, again)
                             except NoRoute as nr:
-                                yield _chunk(cid, model, {"content": f"\n[{nr}]"})
+                                yield "error", f"\n[{nr}]"
                                 break
                             backend = upstream_for(hit)
                             backend.last_stats = None
                             continue
                         logs.add("error", f"{hit['device']['name']}: {exc.__class__.__name__}")
-                        yield _chunk(cid, model, {"content": f"\n[{hit['device']['name']} stopped answering]"})
+                        yield "error", f"\n[{hit['device']['name']} stopped answering]"
                         break
                 for kind, text in splitter.flush():
-                    yield _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
+                    yield kind, text
                 timings = build_timings(t0, first, time.perf_counter(), 0, pieces, backend.last_stats)
                 record(timings)
                 if timings["gen_tps"]:
                     logs.add("info", f"stream {cid[-6:]} {timings['gen_tps']} tok/s via {hit['device']['name']}")
-                yield _chunk(cid, model, {}, "stop", timings=timings)
-                yield "data: [DONE]\n\n"
+                yield "end", timings
 
-            return StreamingResponse(live(), media_type="text/event-stream")
+            def as_chunk(kind: str, text) -> str:
+                if kind == "end":
+                    return _chunk(cid, model, {}, "stop", timings=text) + "data: [DONE]\n\n"
+                if kind == "novision":
+                    return _chunk(cid, model, {}, extra={"monas_error": {"type": "no_vision", "message": text}})
+                return _chunk(cid, model, {"reasoning_content" if kind == "reasoning" else "content": text})
+
+            async def live():
+                yield _chunk(cid, model, {"role": "assistant", "content": ""})
+                async for kind, text in produce():
+                    yield as_chunk(kind, text)
+
+            thread_id, msg_id = http.headers.get("x-monas-thread"), http.headers.get("x-monas-msg")
+            if thread_id is not None and http.headers.get("x-monas-thread-enc") == "1":
+                thread_id = unquote(thread_id)   # the browser percent-encodes names that headers cannot carry
+            after_id = http.headers.get("x-monas-after")
+            if thread_id is not None and msg_id is not None:
+                # Hub-owned reply: a detached task writes it into the chat store; this response only reads a queue.
+                # If the phone suspends the page and the connection drops, the task keeps going.
+                try:
+                    chan_id = norm_channel(thread_id)
+                    chats.gen_start(chan_id, msg_id, hit["device"]["name"], after_id)
+                except ChatError as exc:
+                    return _err(exc.status, exc.message, exc.kind)
+                out_q: asyncio.Queue = asyncio.Queue()
+                reader = {"gone": False}
+
+                async def write_reply():
+                    status, error, timings = "done", None, None
+                    agen = produce()
+                    try:
+                        try:
+                            async for kind, text in agen:
+                                if kind == "end":
+                                    timings = text
+                                    continue
+                                if kind == "novision":
+                                    status, error = "failed", text
+                                    if not reader["gone"]:
+                                        out_q.put_nowait(as_chunk(kind, text))
+                                    continue
+                                if kind == "error":
+                                    status, error = "failed", text.strip().strip("[]")
+                                stop = chats.gen_append(chan_id, msg_id, kind, text)
+                                if stop == "deleted":
+                                    status = None
+                                    break
+                                if stop == "full":
+                                    status, error = "failed", "The reply is over 256 KB"
+                                    break
+                                if not reader["gone"]:
+                                    out_q.put_nowait(as_chunk(kind, text))
+                        except asyncio.CancelledError:
+                            try:
+                                chats.gen_finish(chan_id, msg_id, "failed", "The hub stopped before this reply finished")
+                            except Exception:
+                                chats.gen_release(chan_id, msg_id)
+                            raise
+                        except Exception as exc:
+                            logs.add("error", f"reply {msg_id[-6:]}: {exc.__class__.__name__}: {exc}")
+                            status, error = "failed", f"{exc.__class__.__name__}: {exc}"
+                        finally:
+                            await agen.aclose()
+                        try:
+                            if status:
+                                tps = (timings or {}).get("gen_tps")
+                                chats.gen_finish(chan_id, msg_id, status, error, tps, timings)
+                            else:
+                                chats.gen_release(chan_id, msg_id)   # cleared or deleted mid-reply: nothing to finish
+                        except Exception as exc:
+                            logs.add("error", f"reply {msg_id[-6:]}: could not save the finished reply: {exc.__class__.__name__}: {exc}")
+                            chats.gen_release(chan_id, msg_id)
+                            stuck = chats.get(chan_id, msg_id)
+                            if stuck is not None and stuck["status"] == "streaming":   # memory only; disk repairs it on restart
+                                stuck["status"], stuck["error"] = "failed", f"Could not save this reply: {exc.__class__.__name__}"
+                        if not reader["gone"]:
+                            out_q.put_nowait(as_chunk("end", timings or {}))
+                    finally:
+                        out_q.put_nowait(None)   # the response always ends, whatever happened above
+
+                job = asyncio.get_running_loop().create_task(write_reply())
+                running.add(job)
+                job.add_done_callback(running.discard)
+
+                async def from_queue():
+                    try:
+                        yield _chunk(cid, model, {"role": "assistant", "content": ""})
+                        while True:
+                            try:
+                                item = await asyncio.wait_for(out_q.get(), KEEPALIVE_SECONDS)
+                            except asyncio.TimeoutError:
+                                yield KEEPALIVE   # a model that is still loading: keep the phone's connection warm
+                                continue
+                            if item is None:
+                                break
+                            yield item
+                    finally:
+                        reader["gone"] = True
+
+                return StreamingResponse(from_queue(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+            return StreamingResponse(with_keepalive(live()), media_type="text/event-stream", headers=SSE_HEADERS)
 
         try:
             comp, hit = await complete_with_failover(request, hit, channel, force_local)
         except NoRoute as exc:
             kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
             return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
+        except NoVision:
+            logs.add("error", f"{hit['device']['name']}: this model cannot read images")
+            return JSONResponse({"error": {"message": NO_VISION_TEXT, "type": "no_vision"}}, status_code=400)
         except Exception as exc:
             logs.add("error", f"{hit['device']['name']}: {exc}")
             return JSONResponse({"error": {"message": f"{hit['device']['name']} failed: {exc}", "type": "backend_error"}},

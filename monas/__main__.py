@@ -63,9 +63,11 @@ def main() -> None:
         return
     app = create_app(port=args.port, health_watch=True)
     if args.cmd == "serve":
-        uvicorn.run(app, host=args.host, port=args.port)
+        # uvloop/httptools are used when installed; keep-alive above Tailscale's 90 s idle pool avoids stale-socket races.
+        uvicorn.run(app, host=args.host, port=args.port, loop="auto", http="auto", access_log=False, timeout_keep_alive=120)
         return
-    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="warning", loop="auto", http="auto",
+                                           access_log=False, timeout_keep_alive=120))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     while not server.started and thread.is_alive():

@@ -48,3 +48,26 @@ A task is a prompt the hub runs once in the background. It then waits for review
 - `DELETE /api/tasks/{id}`
 
 Status: `running`, `ready`, `done`, `failed`. Tasks in a local-only channel never reach a cloud device.
+
+## Chat sync
+
+The hub keeps every chat (`<data>/chat/<channel>.jsonl`, owner-only) so all devices show the same thing. Same auth as the rest of `/api`. Channel `""` is stored and addressed as `_all`. Ids are made by the client (8-64 of `A-Za-z0-9_-`, normally a ULID). `seq` orders a channel; `rev` is one counter for the whole hub.
+
+- `GET /api/chat/changes?since=N&limit=500` -> `{rev, more, msgs:[{channel,...}], prefs}`. `since=0` gives the last 200 per channel. When `more` is true, continue from the returned `rev`.
+- `GET /api/chat/{ch}/messages?before_seq=&limit=200` -> `{channel, more, msgs}` (oldest first, no deleted).
+- `PUT /api/chat/{ch}/messages/{id}` creates (201) or repeats (200) -> `{rev, msg}`. An existing message keeps its content; only `seen` (false to true), `react`, `tps` and `deleted` (true) can change.
+- `PATCH` the same path with `react`, `seen`, `tps` or `deleted` -> 200, 404 or 400.
+- `POST /api/chat/{ch}/clear` -> `{rev, cleared}`. `POST /api/chat/import` `{device, threads:{ch:[{role,content,...}]}}` -> `{imported, skipped, rev}`.
+- `GET /api/prefs`, `PUT /api/prefs` `{model?, local?, think?, favs?}` (other keys: 400). `favs` is a JSON list of favorite model ids (at most 64, 160 characters each, 5 KB; anything else 400/413); the hub stores it as canonical JSON text. A request with no model, `""`, `"default"` or `"auto"` lets the hub choose: a favorite on an online computer, else a model loaded on one, else any model on an online computer (local-only rules and failover apply); 503 only if no computer is online, naming the offline ones -> `{rev, values:{key:{v,rev}}}`.
+- `GET /api/chat/events?since=N` is a server-sent stream: `event: msg` (with `id: <rev>`), `event: delta` `{id,k,at,s}` (no id), `event: prefs`, and `: hb` every 15 s.
+- Limits: content and reasoning 256 KB each, body 1 MB, 5000 messages per channel, prefs 8 KB (413).
+
+Hub-owned replies: send `X-Monas-Thread: <channel>` and `X-Monas-Msg: <assistant message id>` with a streaming `/v1/chat/completions` request. The hub writes the reply into the store as it arrives, even if you disconnect. Without both headers nothing changes. Optional: `X-Monas-After: <user message id>` names the question being answered; if that message reaches the hub after the reply started, it is placed before the reply. `X-Monas-Thread-Enc: 1` says the thread value is percent-encoded (needed for names with non-ASCII characters).
+
+### Pictures
+
+- `PUT /api/chat/blob` with the raw image bytes as the body -> `{id, size, type}`. `id` is the SHA-256 of the bytes (64 lowercase hex). The hub decides the type from the first bytes (JPEG, PNG, WebP, GIF only) and ignores the client's `Content-Type`; anything else is 415, over 8 MB is 413. The same bytes are stored once, in `<data>/chat/blobs/<id>.<ext>` (owner-only).
+- `GET /api/chat/blob/{id}` -> the bytes, with the sniffed type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. A bad or unknown id is 404. A browser `<img>` cannot send the token, so fetch it and use an object URL.
+- A user message can carry `images: [id, ...]` (at most 4, each already uploaded, else 400). Like `content`, it cannot change after the message exists. Messages always have the field (`[]` when empty). Upload the blobs before the message.
+- Pictures are sent to the model in `/v1/chat/completions` as OpenAI content parts: `content: [{type:"text",text}, {type:"image_url",image_url:{url:"data:image/jpeg;base64,..."}}]`. This route accepts bodies up to 24 MB (every other route keeps its limit). If the engine answers 400/422 and mentions images or vision, the hub replies `400 {error:{type:"no_vision", message:"This model can't read images. Pick a vision model."}}`; on a streamed (hub-owned) reply the message is marked failed with that text and the stream carries a `monas_error` field.
+- `GET /api/devices` lists a `vision` object per computer, `{model: true|false}`, where the engine says (LM Studio `type: "vlm"`).

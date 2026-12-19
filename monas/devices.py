@@ -107,6 +107,13 @@ def _loaded_native(data) -> list[str] | None:
             and str(m.get("type") or "").lower() not in ("embeddings", "embedding")]
 
 
+def _vision_native(data) -> dict:
+    """LM Studio's native list says type 'vlm' for models that read images: {model id: True/False}."""
+    rows = data.get("data", []) if isinstance(data, dict) else []
+    return {m["id"]: str(m.get("type") or "").lower() == "vlm" for m in rows
+            if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("type")}
+
+
 def auth_for(url: str, token: str | None, workspace: str | None = None) -> dict:
     """Headers that carry a key. Anthropic's own host wants x-api-key and a version header as well."""
     if not token:
@@ -147,6 +154,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
             candidates.insert(0, candidates.pop())
     models: list[str] = []
     loaded: list[str] | None = None
+    vision: dict = {}
     first_error: str | None = None
     answered = False
     for target, style in candidates:
@@ -164,6 +172,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 found = _ids_native(data)
                 if found:
                     loaded = _loaded_native(data)
+                    vision = _vision_native(data)
             else:
                 found = _ids_openai(data)
             answered = True
@@ -181,6 +190,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                         if more:
                             models = more + [m for m in found if m not in more]
                             loaded = _loaded_native(dn)
+                            vision = _vision_native(dn)
                             tried.append({"url": f"{origin}/api/v0/models", "status": 200, "note": f"{len(more)} model(s), {len(loaded or [])} loaded"})
                     except Exception:
                         pass
@@ -194,7 +204,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 first_error = note
     latency = int((time.perf_counter() - started) * 1000)
     if models:
-        return {"ok": True, "state": "online", "models": models, "loaded": loaded, "latency_ms": latency, "error": None, "tried": tried}
+        return {"ok": True, "state": "online", "models": models, "loaded": loaded, "vision": vision, "latency_ms": latency, "error": None, "tried": tried}
     if answered:
         err = "the server is up but reports zero models. " + (
             LMSTUDIO_HINT if kind != "qengine" else "Load a model in qengine first.")
@@ -211,6 +221,10 @@ class DeviceRegistry:
         self._last_seen: dict[str, float] = {}
         self._known: dict[str, list[str]] = {}  # models each computer last reported
         self._devices: list[dict] = self._load()
+        self.cache_ttl = 10.0                 # seconds a probe result is reused by list()
+        self._cache: "tuple[float, list[dict]] | None" = None
+        self._inflight: "asyncio.Task | None" = None
+        self._gen = 0
 
     # ---- persistence -------------------------------------------------
     def _load(self) -> list[dict]:
@@ -221,6 +235,8 @@ class DeviceRegistry:
             return []
 
     def _save(self) -> None:
+        self._gen += 1
+        self._cache = None   # any change to the device list makes the cached probe stale
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_private(self.path, json.dumps(self._devices, indent=2))  # may hold device tokens
 
@@ -322,6 +338,7 @@ class DeviceRegistry:
         res = await probe_endpoint(client, device["url"], device["kind"], full.get("token"), full.get("workspace"))
         out["tried"] = res["tried"]
         out["loaded"] = res.get("loaded")
+        out["vision"] = {k: v for k, v in (res.get("vision") or {}).items() if k in res["models"]}
         allowed = set(device.get("only") or [])
         if allowed:
             out["models_all"] = list(res["models"])
@@ -354,8 +371,29 @@ class DeviceRegistry:
             return None
         return await self.test(d["url"], d["kind"], d.get("token"), d.get("workspace"))
 
-    async def list(self) -> list[dict]:
+    async def _probe_all(self, store: bool = True) -> list[dict]:
+        gen = self._gen
         if not self._devices:
             return []
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
-            return list(await asyncio.gather(*(self._probe(client, d) for d in self._devices)))
+            out = list(await asyncio.gather(*(self._probe(client, d) for d in self._devices)))
+        if store and gen == self._gen:     # not if the device list changed while we were probing
+            self._cache = (time.monotonic(), out)
+        return out
+
+    async def list(self, fresh: bool = False, store: bool = True) -> list[dict]:
+        """Probe every device. The result is reused for `cache_ttl` seconds (and concurrent callers share one probe)
+        so /api/status, /api/devices and /v1/models do not each re-probe. `fresh=True` always probes;
+        `store=False` keeps that result out of the cache (used right after a change)."""
+        if not self._devices:
+            return []
+        if not fresh and self._cache and time.monotonic() - self._cache[0] < self.cache_ttl:
+            return [dict(d) for d in self._cache[1]]
+        loop = asyncio.get_running_loop()
+        task = self._inflight
+        if not store:
+            return [dict(d) for d in await self._probe_all(False)]
+        if fresh or task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(self._probe_all())
+            self._inflight = task
+        return [dict(d) for d in await asyncio.shield(task)]
