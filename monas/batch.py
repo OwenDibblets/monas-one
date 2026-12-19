@@ -299,7 +299,7 @@ class BatchEngine:
             raise BatchError(404, "No such job")
         if job["status"] in ACTIVE:
             raise BatchError(409, "Cancel this job first", "busy")
-        self._delete_images(job)
+        self._delete_images(job, force=True)
         for p in (self._meta(jid), self._doc(jid)):
             try:
                 p.unlink()
@@ -361,10 +361,12 @@ class BatchEngine:
         for j in done[:max(0, len(done) - KEEP_JOBS)]:
             self.delete(j["id"])
 
-    def _delete_images(self, job: dict) -> None:
+    def _delete_images(self, job: dict, force: bool = False) -> None:
         """Remove the pictures this job used (when asked), except any a chat message or another waiting job still uses."""
         if not job.get("delete_images") or job.get("images_deleted") is not None:
             return
+        if not force and (job.get("status") != "done" or job.get("errors")):
+            return          # keep the pictures unless every one was read: they are the only copy on the hub
         keep = set(self.in_chats())
         for other in self.jobs.values():
             if other is not job and other["status"] in ACTIVE:
@@ -428,6 +430,19 @@ class BatchEngine:
         self._finish(job, "done")
 
     async def _chunk(self, job: dict, idx: int, first: int, last: int) -> tuple:
+        """Read first..last; when the server refuses the batch (too many pictures for its context), read it in halves."""
+        text, problem = await self._chunk_once(job, idx, first, last)
+        if text is not None or first >= last or not problem or "400" not in problem:
+            return text, problem
+        mid = (first + last) // 2
+        a, pa = await self._chunk_once(job, idx, first, mid) if mid == first else await self._chunk(job, idx, first, mid)
+        b, pb = await self._chunk(job, idx, mid + 1, last) if mid + 1 < last else await self._chunk_once(job, idx, mid + 1, last)
+        if a is None and b is None:
+            return None, pb or pa or problem
+        parts = [t if t is not None else f"[screenshots {lo}-{hi}: could not be read]" for t, lo, hi in ((a, first, mid), (b, mid + 1, last))]
+        return "\n".join(parts), "; ".join(x for x in (pa, pb) if x) or None
+
+    async def _chunk_once(self, job: dict, idx: int, first: int, last: int) -> tuple:
         """Read screenshots first..last. Returns (text, problem): text is None when the chunk could not be read."""
         parts, missing = [], []
         for k, bid in enumerate(job["images"][first - 1:last], first):

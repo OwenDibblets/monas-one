@@ -19,6 +19,19 @@ DRAIN_AFTER_DONE = 0.5   # seconds to keep reading after [DONE] before closing a
 VISION_WORDS = re.compile(r"image|vision|multimodal|multi-modal|vlm|visual", re.I)
 
 
+def _status_error(r) -> "httpx.HTTPStatusError":
+    """An HTTPStatusError that says what the server said, not just the status line."""
+    detail = ""
+    try:
+        j = r.json()
+        e = j.get("error", j) if isinstance(j, dict) else j
+        detail = (e.get("message") if isinstance(e, dict) else str(e)) or ""
+    except Exception:
+        detail = r.text or ""
+    detail = " ".join(str(detail).split())[:240]
+    return httpx.HTTPStatusError(f"HTTP {r.status_code}: {detail or r.reason_phrase}", request=r.request, response=r)
+
+
 class NoVision(Exception):
     """The engine refused a request that carried pictures because the model cannot read them."""
 
@@ -82,7 +95,8 @@ class Upstream:
         r = await self.client.post(f"{self.base_url}/chat/completions", json=self._body(request, False))
         if _vision_refusal(request, r.status_code, r.text):
             raise NoVision("This model can't read images")
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise _status_error(r)
         data = r.json()
         choice = data["choices"][0]
         msg = choice.get("message", {})

@@ -43,6 +43,7 @@ class Fake:
         self.status = None       # (code, text) for every chat call
         self.hits = 0
         self.empty = False
+        self.max_imgs = None     # more pictures than this in one call answers 400 (a small context)
 
     def img_no(self, part):
         raw = base64.b64decode(part["image_url"]["url"].split(",", 1)[1])
@@ -66,6 +67,8 @@ class Fake:
                 return httpx.Response(self.status[0], text=self.status[1])
             user = body["messages"][-1]["content"]
             nums = [self.img_no(p) for p in user if isinstance(p, dict) and p.get("type") == "image_url"]
+            if self.max_imgs is not None and len(nums) > self.max_imgs:
+                return httpx.Response(400, json={"error": {"message": "context length exceeded"}})
             if nums and nums[0] in self.fail_first:
                 return httpx.Response(500, text="boom")
             lines = []
@@ -475,7 +478,9 @@ def test_delete_images_false_keeps_them_and_cancel_deletes(hub):
     busy = hub.job(hub.images(2, start=40), chunk=1)
     q = hub.job(more, chunk=1)                      # waits behind `busy`
     hub.c.post(f"/api/batch/jobs/{q}/cancel")
-    assert hub.wait(q)["images_deleted"] == 2
+    assert hub.wait(q)["images_deleted"] is None            # a cancelled job keeps its pictures
+    assert hub.c.delete(f"/api/batch/jobs/{q}").status_code == 200   # deleting the job removes them
+    assert all(hub.c.get(f"/api/chat/blob/{i}").status_code == 404 for i in more)
     hub.c.post(f"/api/batch/jobs/{busy}/cancel")
     hub.wait(busy)
 
@@ -614,3 +619,21 @@ def test_context_title_is_cleaned_and_capped(tmp_path):
 def test_vision_name_rules():
     assert sees_images({"vision": {"m": True}}, "m") and not sees_images({"vision": {"qwen-vl": False}}, "qwen-vl")
     assert sees_images({}, "qwen2.5-vl-7b") and sees_images({}, "llama-3.2-vision") and not sees_images({}, "qwen3-14b")
+
+
+def test_failed_job_keeps_pictures(hub):
+    ids = hub.images(6)
+    hub.fake.status = (400, '{"error":{"message":"bad"}}')
+    j = hub.wait(hub.job(ids, chunk=6))
+    assert j["errors"] and "bad" in j["errors"][0]["error"]
+    assert j["images_deleted"] is None and all(hub.c.get(f"/api/chat/blob/{i}").status_code == 200 for i in ids)
+
+
+def test_400_splits_the_chunk_until_it_fits(hub):
+    ids = hub.images(6)
+    hub.fake.max_imgs = 2
+    j = hub.wait(hub.job(ids, chunk=6))
+    assert j["status"] == "done" and not j["errors"], j
+    text = hub.c.get(f"/api/batch/docs/{j['transcript_id']}").text
+    for n in range(1, 7):
+        assert f"hello {n}" in text
