@@ -325,7 +325,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         await batch_route(model, channel, local_only)
 
     async def batch_call(messages: list, model: str, channel: "str | None", local_only: bool) -> dict:
-        req = {"messages": messages, "temperature": 0, "stream": False, "enable_thinking": False, "max_tokens": 6000}
+        req = {"messages": messages, "temperature": 0, "stream": False, "enable_thinking": False, "max_tokens": 4096,
+               "stop": ["<|end|>", "<|endoftext|>", "<|im_end|>", "<|eot_id|>"]}
         exclude: set = set()
         for attempt in (1, 2):
             try:
