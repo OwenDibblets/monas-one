@@ -31,6 +31,7 @@ MAX_MESSAGES = 5000                # live (not deleted) messages per channel
 MAX_PREFS = 8 * 1024               # bytes of synced settings
 TOMBSTONE_DAYS = 30
 SYNCED_PREFS = ("model", "local", "think", "favs")   # channel, wi, token stay on each device
+MAX_CTX_TITLE = 120                # characters in the title of a pinned context
 MAX_FAVS = 64                      # favourite models (ids) kept in the "favs" setting
 MAX_FAV_ID = 160                   # characters in one favourite model id
 MAX_FAVS_BYTES = 5 * 1024          # bytes of the stored favs list
@@ -208,6 +209,7 @@ class ChatStore:
         self.rev = 0
         self.chans: dict[str, _Chan] = {}
         self.prefs: dict = {"rev": 0, "values": {}}
+        self.ctx: dict[str, dict] = {}   # channel id -> {doc, title, rev}; doc None = removed (kept so other devices learn of it)
         self.subs: set[Subscriber] = set()
         self.queue_size = queue_size
         self.heartbeat = 15.0
@@ -237,6 +239,15 @@ class ChatStore:
                 self.prefs = {"rev": int(p.get("rev") or 0), "values": vals}
         except (OSError, ValueError, TypeError):
             pass
+        try:
+            c = loads((self.root / "ctx.json").read_text())
+            if isinstance(c, dict):
+                for k, v in c.items():
+                    if isinstance(k, str) and isinstance(v, dict) and _num(v.get("rev")) and (v.get("doc") is None or ID_RE.match(str(v.get("doc")))):
+                        self.ctx[k] = {"doc": v.get("doc"), "title": str(v.get("title") or "")[:MAX_CTX_TITLE], "rev": int(v["rev"])}
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+        self.rev = max([self.rev] + [c["rev"] for c in self.ctx.values()])
         for f in sorted(self.root.glob("*.jsonl")):
             try:
                 raw = f.read_bytes()
@@ -390,7 +401,7 @@ class ChatStore:
 
     def changes(self, since: int = 0, limit: int = 500) -> dict:
         if since > self.rev:   # the device remembers a newer hub than this one (restored or wiped): start over
-            return {"rev": self.rev, "more": False, "msgs": [], "prefs": self.prefs, "reset": True}
+            return {"rev": self.rev, "more": False, "msgs": [], "prefs": self.prefs, "ctx": self.ctx_since(0), "reset": True}
         if since > 0:
             hits = [] if since >= self.rev else [m for cs in self.chans.values() for m in cs.msgs.values() if m["rev"] > since]
         else:  # a new device: the latest 200 of each channel, no tombstones
@@ -401,7 +412,8 @@ class ChatStore:
         hits.sort(key=lambda m: m["rev"])
         more = len(hits) > limit
         hits = hits[:limit]
-        return {"rev": hits[-1]["rev"] if more else self.rev, "more": more, "msgs": hits, "prefs": self.prefs}
+        return {"rev": hits[-1]["rev"] if more else self.rev, "more": more, "msgs": hits, "prefs": self.prefs,
+                "ctx": self.ctx_since(since)}
 
     # ---- writing messages -----------------------------------------------
     def _check_new(self, ch: str, body: dict) -> dict:
@@ -692,6 +704,81 @@ class ChatStore:
         self._publish(self.rev, sse_event("prefs", prefs, self.rev))
         return prefs
 
+    # ---- pinned context: a document (a batch transcript) every device shows on a channel ----
+    def ctx_since(self, since: int = 0) -> dict:
+        """Pinned contexts newer than `since`. A fresh device (since 0) gets only the live ones; later calls also
+        carry removals ({doc: None}) so every device forgets what was unpinned."""
+        return {k: dict(v) for k, v in self.ctx.items() if (v["rev"] > since if since > 0 else v["doc"])}
+
+    def get_ctx(self, ch: str) -> "dict | None":
+        c = self.ctx.get(norm_channel(ch))
+        return dict(c) if c and c["doc"] else None
+
+    def _save_ctx(self) -> None:
+        write_private(self.root / "ctx.json", dumps(self.ctx))
+
+    def put_ctx(self, ch: str, body: dict) -> dict:
+        ch = norm_channel(ch)
+        doc, title = body.get("doc"), body.get("title", "")
+        if not isinstance(doc, str) or not ID_RE.match(doc):
+            raise ChatError(400, "doc must be the id of a transcript")
+        if not isinstance(title, str):
+            raise ChatError(400, "title must be text")
+        title = scrub(title).strip()[:MAX_CTX_TITLE] or "Transcript"
+        cur = self.ctx.get(ch)
+        if cur and cur["doc"] == doc and cur["title"] == title:
+            return dict(cur)
+        new = {"doc": doc, "title": title, "rev": self.rev + 1}
+        old, self.ctx[ch] = cur, new
+        try:
+            self._save_ctx()
+        except OSError:
+            if old is None:
+                del self.ctx[ch]
+            else:
+                self.ctx[ch] = old
+            raise
+        self.rev = new["rev"]
+        self._commit()
+        self._publish(self.rev, sse_event("ctx", {"channel": ch, "ctx": dict(new)}, self.rev))
+        return dict(new)
+
+    def del_ctx(self, ch: str) -> bool:
+        ch = norm_channel(ch)
+        cur = self.ctx.get(ch)
+        if not cur or not cur["doc"]:
+            return False
+        new = {"doc": None, "title": "", "rev": self.rev + 1}
+        self.ctx[ch] = new
+        try:
+            self._save_ctx()
+        except OSError:
+            self.ctx[ch] = cur
+            raise
+        self.rev = new["rev"]
+        self._commit()
+        self._publish(self.rev, sse_event("ctx", {"channel": ch, "ctx": dict(new)}, self.rev))
+        return True
+
+    def drop_ctx_for(self, doc: str) -> int:
+        """Unpin a document everywhere (it was deleted). Returns how many channels held it."""
+        chans = [k for k, v in self.ctx.items() if v["doc"] == doc]
+        for k in chans:
+            self.del_ctx(k)
+        return len(chans)
+
+    def blob_refs(self) -> set:
+        """Ids of every picture a chat message names (deleted messages carry none)."""
+        return {i for cs in self.chans.values() for m in cs.msgs.values() for i in (m.get("images") or [])}
+
+    def delete_blob(self, blob_id: str) -> str:
+        """'deleted', 'missing', or 'in_use' (a chat message shows it)."""
+        if not self.blobs.exists(blob_id):
+            return "missing"
+        if blob_id in self.blob_refs():
+            return "in_use"
+        return "deleted" if self.blobs.delete(blob_id) else "missing"
+
     # ---- hub-owned generation -------------------------------------------
     def gen_start(self, ch: str, mid: str, device: str = "", after: "str | None" = None) -> dict:
         """Get the assistant message ready for the hub to write into it.
@@ -785,6 +872,9 @@ async def sse_stream(store: ChatStore, since: "int | None") -> AsyncIterator[str
                 yield sse_event("msg", m, m["rev"])
             if store.prefs["rev"] > since:
                 yield sse_event("prefs", store.prefs, store.prefs["rev"])
+            for ch, c in sorted(store.ctx.items(), key=lambda kv: kv[1]["rev"]):
+                if c["rev"] > since:
+                    yield sse_event("ctx", {"channel": ch, "ctx": dict(c)}, c["rev"])
         while not sub.dropped:
             try:
                 rev, text = await asyncio.wait_for(sub.queue.get(), store.heartbeat)

@@ -89,3 +89,14 @@ class BlobStore:
             return None
         mime = sniff(data)   # served with the type of the bytes, not of the file name
         return (data, mime) if mime else None
+
+    def delete(self, blob_id: str) -> bool:
+        """Remove one stored image. Returns False if there is no such image. The caller decides whether it is still in use."""
+        hit = self._find(blob_id)
+        if hit is None:
+            return False
+        try:
+            hit[0].unlink()
+        except FileNotFoundError:
+            return False
+        return True

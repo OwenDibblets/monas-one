@@ -47,7 +47,12 @@ A task is a prompt the hub runs once in the background. It then waits for review
 - `PATCH /api/tasks/{id}` `{status: "ready" | "done"}`
 - `DELETE /api/tasks/{id}`
 
-Status: `running`, `ready`, `done`, `failed`. Tasks in a local-only channel never reach a cloud device.
+Status: `proposed`, `approved`, `running`, `ready`, `done`, `declined`, `dismissed`, `failed`. Tasks in a local-only channel never reach a cloud device.
+
+Approval. A task made by a person with `POST /api/tasks` runs at once, as before. A task made with `{propose: true, source?}` is only `proposed`; so is one a model suggests in a hub-owned reply with a fenced block whose info string is exactly `task` (at most 3 per reply, 8000 characters each). A model can only propose; nothing in a reply can approve or start a task.
+
+- `POST /api/tasks/{id}/approve` (proposed -> approved), `/decline` (proposed -> declined), `/start` (approved -> running), `/dismiss` (approved -> dismissed). Each returns the task. Repeating a move that already happened is 200 and changes nothing; any other illegal move is 409. `reply` and `PATCH` on a proposal state are 409.
+- Every change sends an `event: tasks` (no id) on `/api/chat/events`; clients refetch `GET /api/tasks`.
 
 ## Chat sync
 
@@ -70,4 +75,30 @@ Hub-owned replies: send `X-Monas-Thread: <channel>` and `X-Monas-Msg: <assistant
 - `GET /api/chat/blob/{id}` -> the bytes, with the sniffed type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. A bad or unknown id is 404. A browser `<img>` cannot send the token, so fetch it and use an object URL.
 - A user message can carry `images: [id, ...]` (at most 4, each already uploaded, else 400). Like `content`, it cannot change after the message exists. Messages always have the field (`[]` when empty). Upload the blobs before the message.
 - Pictures are sent to the model in `/v1/chat/completions` as OpenAI content parts: `content: [{type:"text",text}, {type:"image_url",image_url:{url:"data:image/jpeg;base64,..."}}]`. This route accepts bodies up to 24 MB (every other route keeps its limit). If the engine answers 400/422 and mentions images or vision, the hub replies `400 {error:{type:"no_vision", message:"This model can't read images. Pick a vision model."}}`; on a streamed (hub-owned) reply the message is marked failed with that text and the stream carries a `monas_error` field.
+- `DELETE /api/chat/blob/{id}` -> `{ok, deleted: 1}`; 404 when unknown; 409 when a chat message still uses it (an active import job's pictures are kept by the job itself).
+
 - `GET /api/devices` lists a `vision` object per computer, `{model: true|false}`, where the engine says (LM Studio `type: "vlm"`).
+
+### Pinned context
+
+One document per channel can be pinned. The client puts it at the front of the request as a `system` message; the hub never edits a request.
+
+- `PUT /api/chat/{ch}/context` `{doc, title}` (`doc` is an import job id; title at most 120 characters) -> `{context, rev}`. `GET` returns `{context}` (`null` when nothing is pinned). `DELETE` unpins (404 when nothing is).
+- `/api/chat/changes` carries `ctx`, and the event stream carries `event: ctx` `{channel, ctx:{doc,title,rev}}` (`doc: null` when removed), with `id: <rev>`.
+
+### Stop
+
+- `POST /api/chat/{ch}/messages/{id}/stop` -> `{stopped: bool}`. Ends a hub-owned reply that is running; what arrived is kept and the message is `done`, not failed.
+
+## Screenshot import (batch)
+
+Reads many screenshots with a vision model, a few at a time, and keeps one text transcript. Same auth as `/api`. One job runs at a time on the hub; the rest wait. Jobs survive a restart (`<data>/batch/`, owner-only) and carry on. The memory hook is never added. A 404 on these routes means an older hub.
+
+- `POST /api/batch/jobs` `{images:[blob id,...] (1-300), preset?: "messages"|"documents"|"plain", model?: "" (auto: a vision model), chunk?: 1-10 (6), me_name?, them_name? (40), channel?, delete_images?: true, local_only?: true}` -> `{id}`. Upload the pictures first with `PUT /api/chat/blob`. No vision model found is 404 (403 if local-only blocks it, 503 if no computer is online).
+- `GET /api/batch/jobs` and `GET /api/batch/jobs/{id}` -> `{id, status: queued|running|done|failed|cancelled, preset, total, chunks, chunk_done, read, errors, title, model, words, ...}`. No image ids and no transcript text in these.
+- `POST /api/batch/jobs/{id}/cancel`; `DELETE /api/batch/jobs/{id}` (409 while queued or running; also unpins it).
+- `GET /api/batch/docs/{id}` -> the transcript as `text/plain`, `nosniff`, CSP `default-src 'none'`; `?download=1` adds `Content-Disposition: attachment`.
+- Each chunk waits at most 300 s and is tried twice. A chunk that still fails leaves `[chunk N: could not read screenshots X-Y]` in the text and a line in `errors`. After 5 failed chunks in a row the job stops as `failed`.
+- With `delete_images`, the screenshots are deleted from the hub when the job ends, unless a chat message or another job uses them.
+- `event: batch` on the event stream (no id) tells clients to refetch the job list.
+
