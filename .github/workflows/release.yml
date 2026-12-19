@@ -18,7 +18,7 @@ jobs:
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.ver.outputs.v }}" >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
       - if: steps.exists.outputs.yes == 'false'
-        run: pip install build pytest fastapi uvicorn httpx && pip install -e . && python -m pytest -q
+        run: pip install build pytest fastapi uvicorn httpx pillow && pip install -e . && python -m pytest -q
       - if: steps.exists.outputs.yes == 'false'
         run: python -m build --wheel --outdir out && cd out && sha256sum *.whl > SHA256SUMS
       - if: steps.exists.outputs.yes == 'false'

@@ -281,7 +281,7 @@ def hub(tmp_path):
 
 
 def test_retry_ladder_succeeds_on_the_third_attempt(tmp_path):
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")
     import io
     buf = io.BytesIO()
     Image.new("RGB", (300, 600), "white").save(buf, "PNG")
@@ -315,7 +315,7 @@ def test_retry_ladder_succeeds_on_the_third_attempt(tmp_path):
 def test_ladder_big_pictures_are_shrunk_to_1568():
     import asyncio
     import io
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")
     from monas.batch import recode
     buf = io.BytesIO()
     Image.new("RGBA", (2000, 3000), (255, 0, 0, 128)).save(buf, "PNG")
