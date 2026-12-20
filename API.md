@@ -109,3 +109,28 @@ Reads many screenshots with a vision model, one per request by default, and keep
 - With `delete_images`, the screenshots are deleted from the hub when the job ends, unless a chat message or another job uses them, or some screenshot could not be read.
 - `event: batch` on the event stream (no id) tells clients to refetch the job list.
 
+
+## Push notifications (Web Push)
+
+The hub sends standard Web Push (VAPID, RFC 8292; payload encryption RFC 8291 `aes128gcm`) straight to the phone's push service (Apple, Google, Mozilla or Microsoft). No other service or app. iOS 16.4+ delivers it only to a web app added to the Home Screen, over HTTPS (for example `tailscale serve`). It needs the `cryptography` package; without it the hub still runs and `GET /api/push/key` says `supported: false` with the reason. Same auth, CSRF and Host rules as the rest of `/api`.
+
+- `GET /api/push/key` -> `{public_key (base64url, 65 bytes), supported, reason}`. The signing key is made on first use in `<data>/push/vapid.pem` (owner-only) and is never returned or logged.
+- `POST /api/push/subscribe` `{subscription: {endpoint, keys: {p256dh, auth}}, device_label?, prefs?: {replies, tasks, imports, preview}}` -> the device `{id, label, prefs, created, last_ok, last_error, host}`. Repeating it for the same endpoint updates it and keeps its prefs. The endpoint must be https on a known push service (`web.push.apple.com`, `push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`), else 400. At most 20 devices (409). Bodies over 16 KB are 413. Defaults: replies, tasks and imports on, `preview` off.
+- `PATCH /api/push/subscribe` `{endpoint, prefs?, device_label?}`; `DELETE /api/push/subscribe` `{endpoint}` -> `{ok, removed}`.
+- `POST /api/push/status` `{endpoint}` -> `{subscribed, device, current_key}` (`current_key` is false when the hub's key changed and the device must subscribe again).
+- `GET /api/push/subscriptions` -> `{subscriptions: [{id, label, prefs, created, last_ok, last_error, host}], max}`. Never the endpoint or keys.
+- `POST /api/push/test` `{endpoint}` -> `{ok, status, reason, removed?}`; sends a test notification to that device (one every 3 seconds).
+- `GET/PUT /api/push/settings` `{subject}`: the contact sent with each push (`sub` claim; `mailto:` or `https://`; default `mailto:monas@example.com`; empty resets it). Apple wants a valid one.
+- `POST /api/presence` `{cid, visible, channel?, sub?}`: the app calls it when it becomes visible or hidden and every 30 s while visible. `sub` is the device id from the status call. A visible report counts for 60 s.
+- `POST /api/push/install`: installs the `cryptography` package (fixed command) and restarts the hub. Same permission as an update (token, or the window on the hub computer). Updates install with `--no-deps`, so an older install may need this once.
+
+When a device is notified (never for your own messages):
+
+- A hub-written reply finishes (not stopped, not failed): only if that device is not watching the channel (visible in the last 60 s on that channel, with the event stream connected), and either the reply took at least 8 s or the device reported it went to the background. A phone that is looking at the app is not pushed; a Mac that is looking does not silence the phone.
+- A task becomes `proposed` and waits for approval. A batch import ends `done` or `failed` (not `cancelled`).
+- At most one per kind and channel per 20 s. TTL 3600, urgency normal, `Topic` per kind so a newer one replaces an older one still waiting.
+- A `404` or `410` from the push service removes the device.
+
+Payload (encrypted): `{kind, title, body, channel, tag, url}`. The text is generic: `monas · reply ready`, `monas · task needs approval`, `monas · import finished: 114 of 116 read`. With `preview` on, a reply's `body` is its first 100 characters, but never for a channel that is local only or has memory on, or when the request asked for local only.
+
+Also new: `GET /sw.js` (the service worker; root scope, `Cache-Control: no-cache`, `Service-Worker-Allowed: /`) and a full web app manifest at `/ui/brand/manifest.webmanifest`. The environment variable `MONAS_PUSH_TEST_HOSTS` (`host:port`, comma separated, read once at start) lets tests use a fake push service over http; it is not for production.

@@ -429,6 +429,7 @@ class BatchEngine:
         self._save(job)
         self._prune()
         self._log("info" if status == "done" else "error", f"batch {job['id']}: {status}")
+        getattr(self, "on_end", lambda j: None)(job)   # push hook (monas/push.py); set by the server
 
     def _prune(self) -> None:
         done = sorted((j for j in self.jobs.values() if j["status"] in FINISHED), key=lambda j: j["finished"] or 0)

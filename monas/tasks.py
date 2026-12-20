@@ -62,6 +62,7 @@ class TaskStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.on_change = None     # set by the server: called after any change, so other devices refresh
+        self.on_proposed = None   # set by the server: called with a task that now waits for approval (push notification)
         self.tasks: list[dict] = []
         try:
             data = json.loads(self.path.read_text())
@@ -96,6 +97,11 @@ class TaskStore:
         self.tasks.append(task)
         self._save()
         self._changed()
+        if propose and self.on_proposed:
+            try:
+                self.on_proposed(task)
+            except Exception:
+                pass
         return task
 
     def _changed(self) -> None:

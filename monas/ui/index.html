@@ -811,6 +811,20 @@
     .working i::after, .restart i::after { width: 100%; transform: none; animation: barpulse 2s ease-in-out infinite !important; }
     .view.on, .welcome .w { animation: fadein var(--d2) linear both !important; }
   }
+  /* ---- notifications card (push block; monas/push.py) ---- */
+  .pushsteps { margin: var(--s3) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s3); counter-reset: ps; }
+  .pushsteps li { counter-increment: ps; display: grid; grid-template-columns: 26px 1fr; gap: var(--s3); align-items: start; font-size: 15px; line-height: 1.45; }
+  .pushsteps li::before { content: counter(ps); font: 400 12px var(--mono); width: 24px; height: 24px; border: 1px solid var(--text); display: grid; place-content: center; }
+  .pushsteps b { font-weight: 700; }
+  .pushopts { display: grid; gap: var(--s1); margin-top: var(--s3); }
+  .pushopts .check { color: var(--text); font-size: 15px; }
+  .pushbox { margin-top: var(--s3); padding: var(--s3); border: 1px solid var(--line); }
+  .pushbox.bad { border-color: var(--bad); }
+  .pushbox p { margin: 0; font-size: 14px; line-height: 1.5; }
+  .pushbox p + p, .pushbox p + .row { margin-top: var(--s2); }
+  #pushset[hidden], #pushset [hidden] { display: none !important; }
+  .tag.badt { color: var(--bad); border-color: var(--bad); }
+  #pushsubj { font-family: var(--mono); letter-spacing: .02em; text-transform: none; }
 </style>
 </head>
 <body>
@@ -943,6 +957,38 @@
         <span style="display:flex;gap:var(--s2);flex-wrap:wrap;width:100%"><button class="btn small" id="syncnow">Sync now</button><button class="btn small bad" id="syncclear">Clear this chat</button></span></div>
       <p class="help">Chats and the model, local only and thinking settings live on the hub, so every device shows the same thing. Messages written offline wait here and send when the hub answers.</p>
       <p class="help" id="syncwarn" style="display:none;color:var(--bad)">No access token is set, so any device on your tailnet can read all of your chats. Set one above.</p></div></div>
+
+    <div class="set" id="pushset" hidden><h3>Notifications</h3><div>
+      <div class="kv" style="flex-wrap:wrap"><span class="tag" id="pushstate">Checking</span><span id="pushdetail" style="flex:1 1 160px;min-width:0;color:var(--muted);font-size:14px;line-height:1.4"></span></div>
+      <div class="pushbox" id="pushsteps" hidden>
+        <p><b>Add monas to your Home Screen first.</b> iPhone only sends notifications to apps added from Safari.</p>
+        <ol class="pushsteps">
+          <li><span>In Safari, tap the <b>Share</b> button (the square with an arrow).</span></li>
+          <li><span>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</span></li>
+          <li><span>Open monas from the new icon, come back here and tap <b>Enable notifications</b>.</span></li>
+        </ol></div>
+      <div class="pushbox bad" id="pushblocked" hidden>
+        <p><b>Notifications are blocked for monas.</b></p>
+        <p>Open the iPhone <b>Settings</b> app, tap <b>Notifications</b>, find <b>monas</b>, and turn on <b>Allow Notifications</b>. Then come back and reopen this page.</p></div>
+      <div class="pushbox" id="pushneed" hidden>
+        <p id="pushneedtxt"></p>
+        <div class="row" style="margin-top:var(--s3)"><button class="btn small" id="pushinstall" type="button" hidden>Install it and restart the hub</button></div></div>
+      <div class="row" style="margin-top:var(--s3)"><button class="btn small primary" id="pushon" type="button" hidden>Enable notifications</button></div>
+      <div id="pushopts" hidden>
+        <div class="pushopts">
+          <label class="check"><input type="checkbox" id="pushrep"> Replies that finish while you are away</label>
+          <label class="check"><input type="checkbox" id="pushtask"> Tasks that need approval</label>
+          <label class="check"><input type="checkbox" id="pushimp"> Screenshot imports that finish or fail</label>
+          <label class="check"><input type="checkbox" id="pushprev"> Show message previews</label>
+        </div>
+        <p class="help">Previews are off by default. The notification goes through Apple’s servers, so it says only “reply ready”. With previews on it adds the first words of a reply, but never for channels that are local only or use memory.</p>
+        <div class="row" style="margin-top:var(--s3)"><button class="btn small" id="pushtest" type="button">Send test notification</button><button class="btn small bad" id="pushoff" type="button">Turn off on this device</button></div>
+        <details class="fold" style="margin-top:var(--s3)"><summary>Contact sent with each notification</summary>
+          <div class="mem-grid" style="margin-top:var(--s3)"><label>Contact<input id="pushsubj" placeholder="mailto:you@example.com" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div>
+          <p class="help">Apple and other push services require a contact address or website in each request. Any mailto: or https: address works; it is not checked.</p>
+          <div class="row" style="margin-top:var(--s3)"><button class="btn small" id="pushsubjsave" type="button">Save</button></div></details>
+      </div>
+      <p class="help" id="pushhelp">Get a notification on this phone when a reply finishes, a task needs approval, or a screenshot import ends, even when the app is closed. Nothing leaves your hub except an encrypted message to Apple’s push service.</p></div></div>
 
     <div class="set" id="batchset" hidden><h3>Screenshot import</h3><div>
       <div id="batchlist"></div>
@@ -3510,6 +3556,170 @@ $('#netretry').addEventListener('click', retryHub);
   setInterval(() => { if (document.hidden) return; const v = activeView(); if (bootMissing) loadStatus(); else if (v !== 'computers') loadHubData(true); if (v === 'settings') { loadMetrics(); if (!$('#uprestart').classList.contains('on')) loadUpdate(); } if (v === 'computers' && !$('#computers .res') && !$('#addcomp').open) loadComputers(); if (bootMissing && !tasksTimer) loadTasks(); }, 10000);
   // Nothing polls while the page is hidden; coming back refreshes at once (iOS freezes timers and then fires them in a burst).
   document.addEventListener('visibilitychange', () => { if (document.hidden) return; const v = activeView(); if (v !== 'computers') loadHubData(true); if (v !== 'chat') refreshers[v]?.(); });
+})();
+</script>
+<script>
+/* ---------- push notifications (own block: hub side is monas/push.py, the service worker is /sw.js) ---------- */
+(() => {
+const card = $('#pushset');
+const P = { info: null, device: null, sub: null, busy: false, cid: Math.random().toString(36).slice(2, 12) + Date.now().toString(36), lastCh: null, state: '' };
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const deviceLabel = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) || (isIOS && !/iPhone/.test(navigator.userAgent)) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Device';
+const toBytes = (b64) => { const p = '='.repeat((4 - (b64.length % 4)) % 4); const raw = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+const sameKey = (sub, b64) => { const k = sub.options && sub.options.applicationServerKey; if (!k) return true; const a = new Uint8Array(k), b = toBytes(b64); return a.length === b.length && a.every((v, i) => v === b[i]); };
+const show = (sel, on) => { $(sel).hidden = !on; };
+const regFor = async () => { try { return await navigator.serviceWorker.getRegistration('/'); } catch (_) { return null; } };
+
+function state() {
+  if (!isSecureContext) return 'insecure';
+  if (isIOS && !standalone()) return 'a2hs';
+  if (!canPush()) return 'unsupported';
+  if (P.info && !P.info.supported) return 'hub';
+  if (Notification.permission === 'denied') return 'blocked';
+  return P.device && P.sub ? 'on' : 'off';
+}
+function render() {
+  const st = P.state = state();
+  const tag = $('#pushstate'), det = $('#pushdetail');
+  const map = {
+    insecure: ['Unsupported', 'Open monas through its https:// address (tailscale serve). Notifications need a secure connection.'],
+    a2hs: ['Add to Home Screen', 'Do this once, then turn notifications on from the new icon.'],
+    unsupported: ['Unsupported', 'This browser cannot receive push notifications.'],
+    hub: ['Needs setup', 'The hub is missing a piece it needs for notifications.'],
+    blocked: ['Blocked', 'Notifications are turned off for monas on this device.'],
+    off: ['Off', 'This device will not be notified.'],
+    on: ['On', P.device ? `Notifications are on for ${P.device.label || 'this device'}.` : ''],
+  }[st];
+  tag.textContent = map[0]; det.textContent = map[1];
+  tag.className = 'tag' + (st === 'on' ? ' safe' : st === 'blocked' ? ' badt' : '');
+  show('#pushsteps', st === 'a2hs');
+  show('#pushblocked', st === 'blocked');
+  show('#pushneed', st === 'hub');
+  if (st === 'hub') {
+    const missingPkg = /cryptography/.test(P.info.reason || '');
+    $('#pushneedtxt').textContent = P.info.reason || 'Push is not available on this hub.';
+    show('#pushinstall', missingPkg);
+  }
+  show('#pushon', st === 'off');
+  $('#pushon').disabled = P.busy;
+  show('#pushopts', st === 'on');
+  if (st === 'on' && P.device) {
+    const pr = P.device.prefs || {};
+    $('#pushrep').checked = !!pr.replies; $('#pushtask').checked = !!pr.tasks; $('#pushimp').checked = !!pr.imports; $('#pushprev').checked = !!pr.preview;
+  }
+  show('#pushhelp', st === 'off' || st === 'a2hs');
+}
+
+async function refresh() {
+  try { P.info = await api('/api/push/key'); }
+  catch (e) { if (missing(e)) { card.hidden = true; return; } if (!P.info) return; }
+  card.hidden = false;
+  P.device = null; P.sub = null;
+  if (canPush() && isSecureContext && Notification.permission === 'granted' && (!isIOS || standalone())) {
+    const reg = await regFor();
+    P.sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    if (P.sub && P.info.supported) {
+      try {
+        const s = await api('/api/push/status', { body: { endpoint: P.sub.endpoint } });
+        if (s.subscribed && s.current_key) P.device = s.device;
+        else P.device = await resubscribe(reg, P.sub, s.subscribed ? s.device.prefs : undefined);   // the hub forgot this device or got a new key: quietly register again
+      } catch (_) {}
+    }
+  }
+  render();
+  if (P.device) beat();
+  if (activeView() === 'settings') { try { const st = await api('/api/push/settings'); if (document.activeElement !== $('#pushsubj')) $('#pushsubj').value = st.subject || ''; } catch (_) {} }
+}
+async function resubscribe(reg, sub, prefs) {
+  if (!sameKey(sub, P.info.public_key)) { await sub.unsubscribe(); sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(P.info.public_key) }); P.sub = sub; }
+  return await api('/api/push/subscribe', { body: { subscription: sub.toJSON(), device_label: deviceLabel(), prefs } });
+}
+
+$('#pushon').addEventListener('click', async () => {
+  if (P.busy || !P.info || !P.info.public_key) return;
+  P.busy = true; render();
+  try {
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission();   // first thing in the tap: iOS only shows the prompt from a user gesture
+    if (perm !== 'granted') { toast(perm === 'denied' ? 'Notifications were not allowed' : 'Nothing was turned on'); return; }
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameKey(sub, P.info.public_key)) { await sub.unsubscribe(); sub = null; }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(P.info.public_key) });
+    P.sub = sub;
+    P.device = await api('/api/push/subscribe', { body: { subscription: sub.toJSON(), device_label: deviceLabel() } });
+    toast('Notifications are on');
+  } catch (e) { toast(`Could not turn on notifications: ${e.message || e}`, 5000); }
+  finally { P.busy = false; render(); if (P.device) beat(); }
+});
+
+const savePrefs = async () => {
+  if (!P.sub) return;
+  try { P.device = await api('/api/push/subscribe', { method: 'PATCH', body: { endpoint: P.sub.endpoint, prefs: { replies: $('#pushrep').checked, tasks: $('#pushtask').checked, imports: $('#pushimp').checked, preview: $('#pushprev').checked } } }); }
+  catch (e) { toast(e.message); }
+  render();
+};
+['#pushrep', '#pushtask', '#pushimp', '#pushprev'].forEach((id) => $(id).addEventListener('change', savePrefs));
+
+$('#pushtest').addEventListener('click', async () => {
+  if (!P.sub) return;
+  try {
+    const r = await api('/api/push/test', { body: { endpoint: P.sub.endpoint } });
+    toast(r.ok ? 'Sent. It should arrive in a few seconds.' : r.removed ? 'The push service forgot this device. Turn it off and on again.' : `The push service said no${r.reason ? `: ${r.reason}` : ''}`, 5000);
+    if (r.removed) refresh();
+  } catch (e) { toast(e.message, 5000); }
+});
+
+$('#pushoff').addEventListener('click', async () => {
+  const sub = P.sub; if (!sub) return;
+  try { await api('/api/push/subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } }); } catch (e) { if (!missing(e)) { toast(e.message); return; } }
+  try { await sub.unsubscribe(); } catch (_) {}
+  P.sub = null; P.device = null; render(); toast('Notifications are off on this device');
+});
+
+$('#pushsubjsave').addEventListener('click', async () => {
+  try { const r = await api('/api/push/settings', { method: 'PUT', body: { subject: $('#pushsubj').value.trim() } }); $('#pushsubj').value = r.subject; toast('Saved'); }
+  catch (e) { toast(e.message, 4000); }
+});
+
+$('#pushinstall').addEventListener('click', async () => {
+  const ok = await dialog({ title: 'Install the missing piece?', text: 'The hub will install the “cryptography” package (about 4 MB, from PyPI) and restart. This takes about a minute.', confirm: 'Install' });
+  if (!ok) return;
+  $('#pushinstall').disabled = true; toast('Installing…', 60000);
+  try { await api('/api/push/install', { method: 'POST', body: {} }); toast('Installed. The hub is restarting.', 8000); setTimeout(refresh, 9000); }
+  catch (e) { toast(e.message, 6000); }
+  finally { $('#pushinstall').disabled = false; }
+});
+
+/* presence: tells the hub whether this device is looking at a channel, so it only pushes when nobody is */
+function beat(visible = !document.hidden) {
+  if (!P.device) return;
+  P.lastCh = channel;
+  fetch('/api/presence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true, body: JSON.stringify({ cid: P.cid, visible, channel: channel || '', sub: P.device.id }) }).catch(() => {});
+}
+setInterval(() => { if (!document.hidden && P.device) beat(); }, 30000);
+setInterval(() => { if (!document.hidden && P.device && P.lastCh !== channel) beat(); }, 3000);
+document.addEventListener('visibilitychange', () => { if (P.device) beat(!document.hidden); if (!document.hidden && activeView() === 'settings') refresh(); });
+addEventListener('pagehide', () => beat(false));
+
+/* a tap on a notification: the service worker asks this window to go to the place it names */
+function goto(url) {
+  const h = String(url || '').split('#')[1];
+  if (h === undefined) return;
+  const m = h.match(/^chat(?:\/(.*))?$/);
+  if (m) { const ch = m[1] ? decodeURIComponent(m[1]) : ''; showView('chat'); if (ch !== channel) setChannel(ch); }
+  else if (h.startsWith('task=')) { const id = h.slice(5).match(/^\w+/); showView('tasks'); if (id) openTask(id[0]); }
+  else if (VIEWS.includes(h)) showView(h);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'monas-goto') goto(e.data.url); });
+if (/^#chat(\/|$)/.test(location.hash)) goto('/' + location.hash);
+addEventListener('hashchange', () => { if (/^#chat(\/|$)/.test(location.hash)) goto('/' + location.hash); });
+
+{ const old = refreshers.settings; refreshers.settings = async (...a) => { refresh(); return old && old(...a); }; }
+refresh();
 })();
 </script>
 </body>
