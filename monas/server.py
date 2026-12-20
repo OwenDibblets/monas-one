@@ -33,6 +33,7 @@ from .devices import DeviceRegistry, normalize_url
 from . import memory as mem
 from .hub import (HubConfig, MEMORY_TIMEOUT_DEFAULT, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
                   machine_host_names, needs_auth, split_channel)
+from .push import PushService, install as install_push
 from .parser import StreamSplitter, parse_reply
 from .tasks import PROPOSAL_STATES, TaskError, TaskStore, parse_proposals
 from .updater import Updater
@@ -206,6 +207,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     upstreams: dict = {}
     tasks = TaskStore(data_dir / "tasks.json")
     chats = ChatStore(data_dir / "chat")
+    pushsvc = PushService(data_dir, chats=chats, logs=logs)      # Web Push (monas/push.py)
     tasks.on_change = lambda: chats._publish(None, chatstore.sse_event("tasks", {"n": time.time()}))   # other devices refetch /api/tasks
 
     def _favs() -> list:
@@ -224,6 +226,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     app = FastAPI(title="monas one", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.devices, app.state.router, app.state.logs = hub, devices, router, logs
     app.state.chats = chats
+    app.state.push = pushsvc
 
     def upstream_for(hit: dict) -> Upstream:
         dev = hit["device"]
@@ -374,6 +377,15 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     @app.on_event("shutdown")
     async def _batch_stop():
         await batch.shutdown()
+        await pushsvc.close()
+
+    def _import_ended(job: dict) -> None:       # push block: one call when an import job ends
+        try:
+            pushsvc.import_ended(job)
+        except Exception as exc:
+            logs.add("error", f"push: {exc.__class__.__name__}")
+    batch.on_end = _import_ended
+    tasks.on_proposed = pushsvc.task_proposed
 
     def _cross_site(request: Request) -> bool:
         """A browser page on another site is calling us (CSRF). Plain clients send neither header."""
@@ -505,7 +517,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         squeezed = gzip.compress(raw, 6, mtime=0) if (is_index or file.suffix.lower() in _squeeze) and len(raw) > 600 else None
         import mimetypes
         ctype = "text/html; charset=utf-8" if is_index or file.suffix == ".html" else (
-            "image/svg+xml" if file.suffix == ".svg" else mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+            "image/svg+xml" if file.suffix == ".svg" else "application/manifest+json" if file.suffix == ".webmanifest" else mimetypes.guess_type(file.name)[0] or "application/octet-stream")
         entry = {"raw": raw, "gz": squeezed, "etag": tag, "type": ctype}
         _static[key] = ((st.st_mtime_ns, st.st_size), entry)
         return entry
@@ -546,6 +558,18 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         top = file.relative_to(base).parts[0]
         return _static_response(request, entry, immutable=top in ("fonts", "brand") and "v" in request.query_params)
 
+    @app.api_route("/sw.js", methods=["GET", "HEAD"], include_in_schema=False)
+    async def service_worker(request: Request):
+        """The push service worker. Root scope, never cached by the browser (so an update is picked up at once)."""
+        entry = _static_entry(UI_DIR / "sw.js")
+        if entry is None:
+            raise HTTPException(404, "Not Found")
+        resp = _static_response(request, dict(entry, type="text/javascript; charset=utf-8"), immutable=False)
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
+
+    install_push(app, pushsvc, norm_channel)    # /api/push/* and /api/presence
+
     UI_DIR.mkdir(parents=True, exist_ok=True)
 
     # ---- updates ----------------------------------------------------------
@@ -568,6 +592,30 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         # The update source is pinned in code. Older clients may still send a repo; it is ignored.
         _may_change_code(request)
         return updater.settings()
+
+    def _install_crypto() -> None:
+        import subprocess, sys
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "cryptography"],
+                           capture_output=True, text=True, timeout=240)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout)[-300:])
+    app.state.push_installer = _install_crypto
+
+    @app.post("/api/push/install")
+    async def push_install(request: Request):
+        """Notifications need the `cryptography` package, and updates install with --no-deps. This installs just that
+        one package (fixed command, no input) and restarts the hub. Same permission as an update."""
+        _may_change_code(request)
+        from . import push as _push
+        if _push.SUPPORTED:
+            return {"ok": True, "already": True}
+        try:
+            await asyncio.to_thread(app.state.push_installer)
+        except Exception as exc:
+            return JSONResponse({"error": {"message": f"Could not install it: {str(exc)[-200:]}", "type": "install_failed"}}, status_code=500)
+        if not request.headers.get("x-monas-no-restart"):
+            updater._schedule_exit()
+        return {"ok": True, "restart_in_s": 3}
 
     @app.post("/api/update/check")
     async def update_check(request: Request):
@@ -1266,6 +1314,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
                 async def write_reply():
                     status, error, timings = "done", None, None
+                    reply_t0 = time.monotonic()
                     agen = produce()
                     try:
                         try:
@@ -1310,6 +1359,13 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                             if status:
                                 tps = (timings or {}).get("gen_tps")
                                 chats.gen_finish(chan_id, msg_id, status, error, tps, timings)
+                                if status == "done" and (chan_id, msg_id) not in gen_stopped:   # push block: reply notification
+                                    try:
+                                        pushsvc.reply_done(chan_id, time.monotonic() - reply_t0,
+                                                           (chats.get(chan_id, msg_id) or {}).get("content", ""),
+                                                           private=force_local or hub.is_local_only(chan_id if chan_id != "_all" else ""))
+                                    except Exception as exc:
+                                        logs.add("error", f"push: {exc.__class__.__name__}")
                                 if status == "done":
                                     try:
                                         for text in parse_proposals((chats.get(chan_id, msg_id) or {}).get("content", "")):
