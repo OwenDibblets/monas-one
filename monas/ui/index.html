@@ -3559,9 +3559,15 @@ function fitViewport() {
   }
   if (innerWidth !== KB.restW) { KB.restW = innerWidth; KB.rest = innerHeight; }                   // rotated
   else if (!typable(document.activeElement) && !KB.open) KB.rest = Math.max(innerHeight, vv.height + vv.offsetTop);   // keyboard closed: this is the full height
+  else if (!KB.open) KB.rest = Math.max(KB.rest, innerHeight, vv.height + vv.offsetTop);                                  // never shrink the remembered full height just because we looked late
   const top = Math.max(0, Math.round(vv.offsetTop));
   const gap = Math.max(0, Math.round(KB.rest - vv.height - vv.offsetTop));                            // keyboard height, also when the layout viewport shrank with it
-  const open = gap > 120;
+  /* second opinion that does not depend on what we measured earlier: if the keyboard was already up when the page loaded (or a rotation
+     happened under it), KB.rest was measured too small and gap reads ~0, which left the dock and the big composer padding showing.
+     A real on-screen keyboard is always a big slice of the device height, so compare against the screen itself while a field has focus. */
+  const sh = innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+  const bySize = typable(document.activeElement) && sh > 0 && (sh - vv.height - vv.offsetTop) > sh * 0.36;
+  const open = gap > 120 || bySize;
   const kb = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));                          // what a fixed sheet in the layout viewport must clear
   root.setProperty('--vvh', Math.round(vv.height) + 'px'); root.setProperty('--vvt', top + 'px'); root.setProperty('--kb', kb + 'px');
   const was = KB.open; KB.open = open;
