@@ -462,19 +462,15 @@ def test_a_local_only_channel_keeps_batch_off_cloud_computers(tmp_path):
     assert set(seen_hosts) <= {"api.openai.com"}
 
 
-def test_the_memory_hook_is_never_run_for_batch(tmp_path):
-    marker = tmp_path / "memory-ran"
+def test_memory_recall_is_never_added_to_batch_requests(tmp_path):
     with Hub(tmp_path) as h:
         h.device()
-        cmd = [sys.executable, "-c", f"import sys;open({str(marker)!r},'w').write('x');print('secret note')"]
-        assert h.c.put("/api/hub/memory", json={"command": cmd, "timeout": 5}).status_code == 200
-        assert h.c.put("/api/hub/channels/mem", json={"memory": True}).status_code == 200
-        jid = h.job(h.images(3), channel="mem", local_only=False, chunk=3)
+        assert h.c.post("/api/memory", json={"text": "Prefers screenshots of text messages read slowly"}).status_code == 201
+        jid = h.job(h.images(3), local_only=False, chunk=3)
         j = h.wait(jid)
         assert j["status"] == "done"
-        assert not marker.exists()
         sent = h.fake.calls[-1]["messages"]
-        assert [m["role"] for m in sent] == ["system", "user"] and "secret note" not in json.dumps(sent)
+        assert [m["role"] for m in sent] == ["system", "user"] and "saved memory" not in json.dumps(sent)
 
 
 # ---- pictures: deleting what a job consumed

@@ -1,0 +1,368 @@
+[
+ {
+  "text": "Owen Dibble's personal site is owendibble.com",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": true
+ },
+ {
+  "text": "Owen founded Gateway Auto Detailing, a mobile-only detailing business in the St. Louis area",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": true
+ },
+ {
+  "text": "Owen works at Hedy & Hopp, a healthcare marketing agency, on AI automation and internship-scope tasks",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": true
+ },
+ {
+  "text": "Owen is a high school student who studies Latin and competes in mock trial",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": false
+ },
+ {
+  "text": "Owen has no formal computer science background; his AI experience is hands-on through tools, prompts and his own projects",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": false
+ },
+ {
+  "text": "Owen learns by doing real work; his personal tagline is 'I learn by taking on real work.'",
+  "kind": "preference",
+  "topic": "identity",
+  "pinned": false
+ },
+ {
+  "text": "Owen is starting an AI/tech lab company called Monas (formerly Arkhe), with an applied-AI side and a model-research side, in the vein of Palantir, Anduril and Anthropic",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": true
+ },
+ {
+  "text": "Monas brand is Jet monochrome (black and white) with sharp corners; favorite concept was 'Origin' (black ground, white mark, one orange dot)",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": false
+ },
+ {
+  "text": "Monas voice is confident and technical; the first product sold is a business audit; targets small local businesses plus mid-size firms and agencies; wants to sound like a small but good team",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": false
+ },
+ {
+  "text": "Monas wants as much client automation work as possible to run on locally hosted models",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": false
+ },
+ {
+  "text": "Gateway Auto Detailing, Straight Up Garage Doors and Barrel King are approved as Monas case studies",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": false
+ },
+ {
+  "text": "Owen is building a Base44 showcase website for Monas",
+  "kind": "project",
+  "topic": "monas",
+  "pinned": false
+ },
+ {
+  "text": "monas one is Owen's own agent app for his local models, inspired by Claude Duet; source is in the public GitHub repo OwenDibblets/monas-one and updates arrive through GitHub releases and the in-app update button",
+  "kind": "project",
+  "topic": "monas-one",
+  "pinned": false
+ },
+ {
+  "text": "monas one architecture: M2 Air is the always-on hub, the M5 Pro is the heavy worker when awake, the Windows PC runs Strata; reached from iPhone over Tailscale as a home-screen web app",
+  "kind": "project",
+  "topic": "monas-one",
+  "pinned": false
+ },
+ {
+  "text": "Owen is spending nothing for now on the setup: software first, hardware later; cloud models are only an optional capped fallback",
+  "kind": "project",
+  "topic": "monas-one",
+  "pinned": false
+ },
+ {
+  "text": "qengine is Owen's per-device Qwen inference engine; monas one is separate and only routes requests",
+  "kind": "project",
+  "topic": "monas-one",
+  "pinned": false
+ },
+ {
+  "text": "Owen's M2 MacBook Air (16GB) is always on, runs small local models with mlx_lm plus Tailscale",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen has a 16-inch M5 Pro MacBook Pro (64GB, 1TB) that he carries, so it is not always on; it holds the large models and serves LM Studio on port 1235",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen has a Windows PC with an RTX 4070 (12GB) and 32GB DDR5-6000, meant to be always on; it runs Strata",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen also has a machine with an RTX 4060 and 16GB RAM usable for compute; it is the parts donor for now and a 3090 upgrade is put off",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen's daily phone is an iPhone Air; spare devices include iPhone SE (1st gen), iPhone 11 Pro, iPhone XR, two iPads, a Microsoft Surface and an ASUS Chromebook",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen has AirPods Pro 3 and Even Realities G2 smart glasses",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "All of Owen's devices are linked with LM Studio's LM Link and have Tailscale installed",
+  "kind": "fact",
+  "topic": "hardware",
+  "pinned": false
+ },
+ {
+  "text": "Owen prefers fewer separate apps and customizing one existing tool over adding new ones",
+  "kind": "preference",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Owen uses almost entirely Qwen models and wants Qwen 4 35B-A3B working well, including tool calling",
+  "kind": "preference",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Owen uses API models from Anthropic, OpenRouter and Gemini (no OpenAI) plus LM Studio local models; he used Dyad (a website maker powered by his local models) and LiteLLM earlier",
+  "kind": "fact",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Strata is a local inference engine Owen uses (not one he built; he writes 'strada') that runs huge models across SSD, RAM and CPU",
+  "kind": "fact",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Owen's Hermes is a self-hosted local agent with a Canvas LMS plugin, running on the M5 Pro; he wants it to run Gateway business tasks and wants Slack off in favor of a simple phone chat",
+  "kind": "fact",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Owen wants iMessage later as a gateway to his agents, not Slack",
+  "kind": "fact",
+  "topic": "tools",
+  "pinned": false
+ },
+ {
+  "text": "Gateway Auto Detailing has two full-time and one part-time employee and is weekend-only during the school year; employee Wyatt sometimes works jobs solo",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Gateway packages: basic, premium ($180-220 depending on vehicle) and ultimate ($450+); Gateway Reserve subscription is $349 for sedans and $399 for SUVs; headlight restoration add-on $30; plastic and trim restoration $25-45",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Gateway applies ceramic coating with the Shield Armor + Shield Coat system from Detailer's Choice; jobs need customer electricity access, and interior-only service is possible without water",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Gateway lead generation relies mostly on SEO and Google Business Profile, with no paid ads; main target is Gateway Reserve members; had about 6-7 Google reviews as of Nov 2026",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Gateway's website is built on Base44 with booking-form emails to Owen, an admin page and a technician page; Owen alone approves outbound messages",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Gateway uses a Quo business line with a Sona AI voice agent wired to the Base44 site; Gateway has no EIN",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "Owen plans overnight lead-gen automation for Gateway through Hermes (review requests, SEO pages, Reserve follow-ups) with drafts approved each morning",
+  "kind": "project",
+  "topic": "gateway",
+  "pinned": false
+ },
+ {
+  "text": "At Hedy & Hopp Owen handles client reporting with AgencyAnalytics, Matomo and Google Search Console, and automated the manual blog-indexing check, saving about 20 hours a week",
+  "kind": "fact",
+  "topic": "work",
+  "pinned": false
+ },
+ {
+  "text": "Owen manages both websites, analytics and costs for Straight Up Garage Doors and builds AI automation there (HouseCall Pro integration, prospect texting, profitability reporting)",
+  "kind": "fact",
+  "topic": "work",
+  "pinned": false
+ },
+ {
+  "text": "Owen built a Python/Flask Google Calendar-to-Wrike timesheet sync tool and the Basis financial sentiment dashboard",
+  "kind": "project",
+  "topic": "work",
+  "pinned": false
+ },
+ {
+  "text": "Owen drives a 2025 Kia K4 GT-Line (2.0L, non-turbo, sedan) as his daily driver; he follows Kia's severe service schedule (oil every ~5,000 miles)",
+  "kind": "fact",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "K4 audio: installed Hertz C 165 woofers in the front doors; owns JBL Club 194T tweeters not yet installed; tuning the factory EQ; wants crisp, clear sound over loudness; revised budget $2,000-2,500 installed",
+  "kind": "project",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "K4 already has full sound deadening, Maodoner ambient lighting and a starlight headliner kit; mods goal is smooth and quiet, performance is not a priority",
+  "kind": "project",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "Owen is building a custom HUD for the K4 on an iPhone XR (wide strip about 4 inches tall, hosted on GitHub Pages repo k4-hud-); he wants a minimal Apple-style look, green and white, a ring speedometer and pills for turns and speed limits only when needed",
+  "kind": "project",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "K4 driving sim: Owen runs CARLA 1.0 on the RTX 4070 PC with the K4's real sensor layout (front camera, front radar, blind-spot radars) to test whether a basic sensor suite could drive autonomously; plans a paper published on Base44",
+  "kind": "project",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "Owen's dynamic sunshade idea is a pixel-dimming windshield strip that darkens only where glare blinds the driver; he is starting a 16-pixel prototype",
+  "kind": "project",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "Owen walked away from buying a 1991 BMW 325iX after an inspection found worse rust than expected",
+  "kind": "fact",
+  "topic": "k4",
+  "pinned": false
+ },
+ {
+  "text": "Owen's family homelab (family of 5, mom wants cloud storage replaced): 16U open-frame rack, rack UPS, Synology DS925+ NAS, a Dell Optiplex for Pi-hole and Home Assistant; budget under $2,500",
+  "kind": "project",
+  "topic": "homelab",
+  "pinned": false
+ },
+ {
+  "text": "Owen's personal AI inference server project is separate from the family homelab: basic server now under $500, GPU later; evaluated Tesla V100, Tesla M40 and RTX 5090",
+  "kind": "project",
+  "topic": "ai-server",
+  "pinned": false
+ },
+ {
+  "text": "Owen is researching pre-assembled robot platforms ($500-1500) to give his local agents motion and speech; liked XLeRobot, SO-ARM101 and Hiwonder PuppyPi, and set up MuJoCo with a Unitree Go2 sim on the PC",
+  "kind": "project",
+  "topic": "robotics",
+  "pinned": false
+ },
+ {
+  "text": "Owen has two 4K WiFi security cameras he plans to use with local Frigate NVR plus a vision-language model, running on the old M2 Air",
+  "kind": "project",
+  "topic": "cameras",
+  "pinned": false
+ },
+ {
+  "text": "Owen ran a local study comparing base Qwen3-14B with his Canvas LoRA adapter on approval-seeking behavior, files in ~/em_study/ and ~/hermes-dataset/",
+  "kind": "project",
+  "topic": "em-study",
+  "pinned": false
+ },
+ {
+  "text": "Owen is building a Base44 site comparing a fruit-fly connectome agent against his local LLM in a simulated home",
+  "kind": "project",
+  "topic": "fly-vs-llm",
+  "pinned": false
+ },
+ {
+  "text": "Mock trial 2026-27: case State v. Hunter St. Moy; Owen plays the witness Detective Parker Peterson and built the WGHS Mock Trial prep site on Base44",
+  "kind": "project",
+  "topic": "mock-trial",
+  "pinned": false
+ },
+ {
+  "text": "Owen's college list: Mizzou, IU Kelley, American University, GWU and Georgetown; he is undecided on a major, wants varied project-based work, ruled out law and engineering, and wants to tour schools in DC and Boston",
+  "kind": "fact",
+  "topic": "college",
+  "pinned": false
+ },
+ {
+  "text": "Owen's school Canvas is at wgsd.instructure.com and he signs in through Clever with his school Google account",
+  "kind": "fact",
+  "topic": "college",
+  "pinned": false
+ },
+ {
+  "text": "Owen is starting a handmade artistic perfumery brand named Windfall (replacing Foxfire): nature-themed scents made himself, hand-painted bottles, preorder monthly batches, hand-drawn FF-style monogram idea",
+  "kind": "project",
+  "topic": "perfumery",
+  "pinned": false
+ },
+ {
+  "text": "Owen's Base44 portfolio is aimed at college admissions with a techy feel; he wants a restrained, mature Soviet Constructivist look, not childlike or too colorful",
+  "kind": "project",
+  "topic": "portfolio",
+  "pinned": false
+ },
+ {
+  "text": "When changing code for Owen, give the complete new file to paste over the old one, not find-and-replace edits",
+  "kind": "preference",
+  "topic": "behavior",
+  "pinned": false
+ },
+ {
+  "text": "When walking Owen through setup or running code, give every command from opening the terminal to the end",
+  "kind": "preference",
+  "topic": "behavior",
+  "pinned": false
+ },
+ {
+  "text": "Deliver updates to Owen's own projects through GitHub and the app's own update button, not new zips",
+  "kind": "preference",
+  "topic": "behavior",
+  "pinned": false
+ },
+ {
+  "text": "Owen's personal brand: DM Serif Display headlines, Mulish body, soft white background, slate text, clay only as a small accent; copy is first person, direct, no em dashes, no inflated claims; avoid saying he is 'building AI'",
+  "kind": "preference",
+  "topic": "brand",
+  "pinned": false
+ }
+]

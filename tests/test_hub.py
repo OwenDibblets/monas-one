@@ -91,10 +91,10 @@ def test_local_only_channel_never_reaches_cloud(tmp_path):
     c, rt, seen = make_hub(tmp_path)
     add(c, "cloud", "http://cloud.ts", cloud=True)
     c.put("/api/hub/routes", json={"name": "big", "device": "cloud"})
-    c.put("/api/hub/channels/mindcorpus", json={"local_only": True})
-    r = ask(c, model="big", headers={"X-Monas-Channel": "mindcorpus"})
+    c.put("/api/hub/channels/vault", json={"local_only": True})
+    r = ask(c, model="big", headers={"X-Monas-Channel": "vault"})
     assert r.status_code == 403 and not seen
-    r = ask(c, model="big", channel="mindcorpus")
+    r = ask(c, model="big", channel="vault")
     assert r.status_code == 403 and not seen
     assert ask(c, model="big").status_code == 200  # other channels may use it
     assert "channel" not in seen[-1][1]  # never forwarded
@@ -106,8 +106,8 @@ def test_local_only_channel_falls_through_to_a_local_route(tmp_path):
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "big", "device": "cloud"})
     c.put("/api/hub/routes", json={"name": "big", "device": "pc"})
-    c.put("/api/hub/channels/mindcorpus", json={"local_only": True})
-    r = ask(c, model="big", headers={"X-Monas-Channel": "mindcorpus"})
+    c.put("/api/hub/channels/vault", json={"local_only": True})
+    r = ask(c, model="big", headers={"X-Monas-Channel": "vault"})
     assert r.json()["choices"][0]["message"]["content"] == "from pc.ts"
 
 
@@ -197,20 +197,20 @@ def test_channel_default_model_is_used_when_request_names_none(tmp_path):
     c, rt, seen = make_hub(tmp_path)
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "qwen4-fast", "device": "pc", "upstream_model": "m1"})
-    r = c.put("/api/hub/channels/mindcorpus", json={"local_only": True, "model": "qwen4-fast"}).json()
-    assert r == {"name": "mindcorpus", "local_only": True, "memory": False, "model": "qwen4-fast"}
-    resp = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "mindcorpus"},
+    r = c.put("/api/hub/channels/vault", json={"local_only": True, "model": "qwen4-fast"}).json()
+    assert r == {"name": "vault", "local_only": True, "model": "qwen4-fast"}
+    resp = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "vault"},
                   json={"messages": [{"role": "user", "content": "hi"}]})
     assert resp.status_code == 200 and seen[-1][1]["model"] == "m1"
-    assert ask(c, model="default", channel="mindcorpus").status_code == 200 and seen[-1][1]["model"] == "m1"
-    assert ask(c, model="other", channel="mindcorpus").status_code == 404  # an explicit model still wins
+    assert ask(c, model="default", channel="vault").status_code == 200 and seen[-1][1]["model"] == "m1"
+    assert ask(c, model="other", channel="vault").status_code == 404  # an explicit model still wins
     assert len(seen) == 2
 
 
 def test_channel_without_default_is_unchanged(tmp_path):
     c, rt, seen = make_hub(tmp_path)
     c.put("/api/hub/channels/gateway", json={"local_only": False})
-    assert c.get("/api/hub").json()["channels"] == [{"name": "gateway", "local_only": False, "memory": False}]
+    assert c.get("/api/hub").json()["channels"] == [{"name": "gateway", "local_only": False}]
     assert ask(c, model="default", channel="gateway").status_code == 404  # nothing named 'default' and no channel model
 
 
@@ -334,8 +334,8 @@ def test_task_in_a_local_only_channel_never_reaches_cloud(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as c:
         add(c, "cloud", "http://cloud.ts", cloud=True)
         c.put("/api/hub/routes", json={"name": "big", "device": "cloud"})
-        c.put("/api/hub/channels/mindcorpus", json={"local_only": True})
-        t = c.post("/api/tasks", json={"prompt": "private", "model": "big", "channel": "mindcorpus"}).json()
+        c.put("/api/hub/channels/vault", json={"local_only": True})
+        t = c.post("/api/tasks", json={"prompt": "private", "model": "big", "channel": "vault"}).json()
         failed = wait_for(c, t["id"], "failed")
         assert failed["status"] == "failed" and "local-only" in failed["error"] and not seen
 
