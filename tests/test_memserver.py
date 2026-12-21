@@ -461,7 +461,7 @@ def test_no_fact_text_in_logs_errors_or_events(tmp_path, caplog):
         thread_reply(c, f"{SECRET_TEXT} again", "MSG00002")
         time.sleep(0.4)
         logs = json.dumps(c.get("/api/logs").json())
-        hub_side = "\n".join(r.getMessage() for r in caplog.records if r.name != "httpx2")   # httpx2 is the test client itself
+        hub_side = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))   # httpx and httpx2 loggers are the test client itself, not the hub
         assert SECRET_TEXT not in logs and SECRET_TEXT not in hub_side
         assert "Prefers oolong tea" not in logs
 
