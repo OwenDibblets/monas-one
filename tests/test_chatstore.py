@@ -161,9 +161,9 @@ def test_files_and_folder_are_private(tmp_path):
     if os.name == "nt":
         pytest.skip("POSIX permissions")
     s = make(tmp_path)
-    s.put("MindCorpus", ID1, user())
+    s.put("Vault", ID1, user())
     s.put_prefs({"think": "1"})
-    s.compact("MindCorpus")
+    s.compact("Vault")
     root = tmp_path / "chat"
     assert stat.S_IMODE(root.stat().st_mode) == 0o700
     for f in root.iterdir():
@@ -174,13 +174,13 @@ def test_channel_names_map_to_safe_file_names(tmp_path):
     s = make(tmp_path)
     s.put("", ID1, user())
     s.put("_all", ID2, user())
-    s.put("MindCorpus", ID1, user())
-    s.put("mindcorpus", ID1, user())
+    s.put("Vault", ID1, user())
+    s.put("vault", ID1, user())
     s.put("con", ID1, user())
     names = sorted(p.name for p in (tmp_path / "chat").glob("*.jsonl"))
     assert len(names) == 4 and "_all.jsonl" in names and all(n == n.lower() for n in names)
     s2 = ChatStore(tmp_path / "chat")
-    assert len(s2.messages(ALL)["msgs"]) == 2 and len(s2.messages("MindCorpus")["msgs"]) == 1
+    assert len(s2.messages(ALL)["msgs"]) == 2 and len(s2.messages("Vault")["msgs"]) == 1
     for bad in ("x" * 1025, "a\ud83db"):   # the one rule shared with hub channels (see test_fix_review)
         with pytest.raises(ChatError):
             s.put(bad, ID1, user())

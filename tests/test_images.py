@@ -18,7 +18,6 @@ from monas.server import LogBuffer, create_app, redact
 from monas.upstream import NoVision, Upstream
 from tests.test_chat_api import (GEN_HEADERS, ID1, ID2, REMOTE, Conn, call, hub, put, run, set_up, stream_upstream)
 from tests.test_hub import add, upstream_handler
-from tests.test_memory import cfg, setup as mem_setup
 
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + os.urandom(64)
 PNG = b"\x89PNG\r\n\x1a\n" + os.urandom(64)
@@ -258,21 +257,27 @@ def test_failover_and_local_only_handle_list_content(tmp_path):
     assert r.status_code == 403   # pictures never reach a cloud model on a local-only request
 
 
-def test_memory_notes_are_added_in_front_of_list_content(tmp_path):
-    c, app, seen = mem_setup(tmp_path, mode="echo")
-    r = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"}, json={"model": "local", "messages": [IMG_MSG]})
+def test_memory_is_added_in_front_of_list_content(tmp_path):
+    seen = []
+    app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(upstream_handler(seen)))
+    c = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+    add(c, "pc", "http://pc.ts:8080")
+    c.put("/api/hub/routes", json={"name": "local", "device": "pc"})
+    assert c.post("/api/memory", json={"text": "Owns two cats"}).status_code == 201
+    msg = {"role": "user", "content": [{"type": "text", "text": "which cats are in this picture?"}, IMG_MSG["content"][1]]}
+    r = c.post("/v1/chat/completions", json={"model": "local", "messages": [msg]})
     assert r.status_code == 200 and r.headers["x-monas-memory"] == "used"
     msgs = seen[-1][1]["messages"]
-    assert msgs[0]["role"] == "system" and "Q=what is this?" in msgs[0]["content"]   # the query is the text part only
-    assert msgs[1] == IMG_MSG and B64 not in msgs[0]["content"]
-    # a message with only a picture: an empty query, no crash
+    assert msgs[0]["role"] == "system" and "Owns two cats" in msgs[0]["content"]   # the query is the text part only
+    assert msgs[1] == msg and B64 not in msgs[0]["content"]
+    # a message with only a picture: an empty query, no crash, nothing recalled
     only = {"role": "user", "content": [IMG_MSG["content"][1]]}
-    r = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"}, json={"model": "local", "messages": [only]})
-    assert r.status_code == 200 and seen[-1][1]["messages"][-1] == only
+    r = c.post("/v1/chat/completions", json={"model": "local", "messages": [only]})
+    assert r.status_code == 200 and seen[-1][1]["messages"][-1] == only and r.headers["x-monas-memory"] == "none"
 
 
 def test_last_user_text_for_parts():
-    from monas.memory import last_user_text
+    from monas.recall import last_user_text
     assert last_user_text([{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:x"}}]}]) == ""
     assert last_user_text([IMG_MSG, {"role": "assistant", "content": "x"}]) == "what is this?"
 
@@ -287,6 +292,7 @@ def test_hub_owned_generation_works_with_list_content(tmp_path):
         return base(req)
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(spy))
     app.state.chats.flush_every = 0.0
+    app.state.store.put_settings({"auto_save": "off"})   # no background extraction request in this test
     body = json.dumps({"model": "big", "stream": True, "messages": [IMG_MSG]}).encode()
 
     async def scenario():
@@ -361,6 +367,7 @@ def test_unrelated_400_with_images_is_not_called_a_vision_problem(tmp_path):
 
 def test_streamed_refusal_marks_the_reply_failed_with_the_friendly_text(tmp_path):
     app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(refuse_images()))
+    app.state.store.put_settings({"auto_save": "off"})
     body = json.dumps({"model": "big", "stream": True, "messages": [IMG_MSG]}).encode()
 
     async def scenario():

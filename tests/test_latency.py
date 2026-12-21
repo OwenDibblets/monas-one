@@ -12,7 +12,6 @@ from monas.hub import HubConfig, Router
 from monas.server import create_app
 from monas.upstream import Upstream
 from tests.test_hub import add, ask, make_hub, upstream_handler
-from tests.test_memory import cfg
 
 
 # ---- fix 1 + 7: the stream is read to EOF, and the engine is asked not to compress
@@ -252,28 +251,3 @@ def test_warm_resolves_and_touches_the_upstream(tmp_path):
     assert seen == []                                        # no completion was generated
 
 
-# ---- fix 4: memory timeout default and circuit breaker
-def test_memory_default_timeout_is_short_and_failures_trip_a_breaker(tmp_path):
-    from tests.test_memory import setup
-    c, app, seen = setup(tmp_path, "fail")
-    assert c.get("/api/hub/memory").json()["timeout"] == 1.5   # no timeout saved: the short default
-    from monas.hub import clean_memory
-    assert clean_memory({"command": ["x"]})["timeout"] == 1.5
-    r = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"},
-               json={"model": "local", "messages": [{"role": "user", "content": "hi"}]})
-    assert r.headers["x-monas-memory"] == "unavailable"
-    # break the command for real: if the breaker works the second request never runs it
-    counter = tmp_path / "ran"
-    counter.write_text("")
-    script = tmp_path / "count.py"
-    script.write_text(f"import sys\nopen({str(counter)!r}, 'a').write('x')\nsys.exit(3)\n")
-    assert c.put("/api/hub/memory", json={"command": [sys.executable, str(script)]}).status_code == 200
-    for _ in range(3):
-        c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"},
-               json={"model": "local", "messages": [{"role": "user", "content": "hi"}]})
-    assert counter.read_text() == "x"                          # ran once, then the breaker held for 30 s
-    # saving the config clears it
-    c.put("/api/hub/memory", json={"command": [sys.executable, str(script)]})
-    c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"},
-           json={"model": "local", "messages": [{"role": "user", "content": "hi"}]})
-    assert counter.read_text() == "xx"

@@ -3,7 +3,7 @@
 The hub config lives in hub.json inside the data folder:
 
     {"token_hash": "...", "routes": [{"name", "match", "device", "upstream_model"}],
-     "channels": {"mindcorpus": {"local_only": true}}}
+     "channels": {"vault": {"local_only": true}}}
 
 A route sends a model name (or a glob such as "qwen4*") to a device. Several routes with the
 same name form a failover chain: the first one whose device is online wins.
@@ -113,34 +113,6 @@ def _norm(name: str | None) -> str:
     return (name or "").strip().casefold()
 
 
-MEMORY_LIMITS = {"max_snippets": (5, 1, 20), "max_chars": (2000, 100, 20000)}
-MEMORY_TIMEOUT_DEFAULT, MEMORY_TIMEOUT_MAX = 1.5, 60.0
-
-
-def clean_memory(raw: Any) -> dict:
-    """Validate the memory lookup config. Raises ValueError. The command is a list, never a shell string."""
-    import math
-
-    if not isinstance(raw, dict):
-        raise ValueError("memory config must be an object")
-    cmd = raw.get("command")
-    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) and c.strip() for c in cmd):
-        raise ValueError("command must be a non-empty list of strings")
-    out: dict[str, Any] = {"command": [str(c) for c in cmd]}
-    t = raw.get("timeout", MEMORY_TIMEOUT_DEFAULT)
-    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
-        raise ValueError("timeout must be a number of seconds")
-    if t <= 0 or t > MEMORY_TIMEOUT_MAX:
-        raise ValueError(f"timeout must be above 0 and at most {int(MEMORY_TIMEOUT_MAX)} seconds")
-    out["timeout"] = float(t)
-    for key, (default, lo, hi) in MEMORY_LIMITS.items():
-        val = raw.get(key, default)
-        if isinstance(val, bool) or not isinstance(val, int):
-            raise ValueError(f"{key} must be a whole number")
-        out[key] = min(max(val, lo), hi)
-    return out
-
-
 VISION_NAME = re.compile(r"(^|[^a-z0-9])vl([^a-z0-9]|$)|vision|llava|gemma-?3|pixtral|minicpm-v|gpt-4o|claude|gemini", re.I)
 
 
@@ -181,7 +153,7 @@ class HubConfig:
         self.token_hash: str | None = None
         self.routes: list[dict] = []
         self.channels: dict[str, dict] = {}
-        self.memory: dict | None = None
+        self.migrated = False
         self._load()
 
     # ---- persistence -------------------------------------------------
@@ -198,23 +170,25 @@ class HubConfig:
         chans = data.get("channels", {})
         self.channels = {k: self._clean_channel(v) for k, v in chans.items()
                          if isinstance(v, dict)} if isinstance(chans, dict) else {}
-        try:
-            self.memory = clean_memory(data["memory"]) if data.get("memory") else None
-        except ValueError:
-            self.memory = None
+        # Older versions kept a "memory" command here and a per-channel "memory" flag; both are gone (built-in
+        # memory is always on). They are ignored and dropped the next time the file is written.
+        if "memory" in data or any(isinstance(v, dict) and "memory" in v for v in chans.values() if isinstance(chans, dict)):
+            self.migrated = True
+            try:
+                self._save()
+            except OSError:
+                pass
 
     @staticmethod
     def _clean_channel(v: dict) -> dict:
-        memory = bool(v.get("memory"))
-        out = {"local_only": bool(v.get("local_only")) or memory, "memory": memory}
+        out = {"local_only": bool(v.get("local_only"))}
         if v.get("model"):
             out["model"] = str(v["model"]).strip()
         return out
 
     def _save(self) -> None:
         write_private(self.path, json.dumps(
-            {"token_hash": self.token_hash, "routes": self.routes, "channels": self.channels,
-             "memory": self.memory}, indent=2))
+            {"token_hash": self.token_hash, "routes": self.routes, "channels": self.channels}, indent=2))
 
     # ---- token -------------------------------------------------------
     @property
@@ -290,23 +264,20 @@ class HubConfig:
         key = self._channel_key(name)
         return self.channels[key] if key is not None else None
 
-    def set_channel(self, name: str, local_only: "bool | None" = None, model: Any = _UNSET,
-                    memory: bool | None = None) -> dict:
+    def set_channel(self, name: str, local_only: "bool | None" = None, model: Any = _UNSET) -> dict:
         """Create or update a channel. A field left out (None, or _UNSET for model) keeps its old value."""
         name = check_channel_name(name or "")
         if not name:
             raise ValueError("name is required")
         old_key = self._channel_key(name)
         old = self.channels[old_key] if old_key is not None else {}
-        if memory is None:
-            memory = bool(old.get("memory"))
         if local_only is None:
             local_only = bool(old.get("local_only"))
         if model is _UNSET:
             model = old.get("model")
         if old_key is not None:
             del self.channels[old_key]
-        self.channels[name] = self._clean_channel({"local_only": local_only, "model": model, "memory": memory})
+        self.channels[name] = self._clean_channel({"local_only": local_only, "model": model})
         self._save()
         return {"name": name, **self.channels[name]}
 
@@ -323,16 +294,7 @@ class HubConfig:
 
     def is_local_only(self, channel: str | None) -> bool:
         c = self.channel(channel)
-        return bool(c and (c.get("local_only") or c.get("memory")))
-
-    def has_memory(self, channel: str | None) -> bool:
-        c = self.channel(channel)
-        return bool(c and c.get("memory"))
-
-    def set_memory(self, raw: Any) -> dict:
-        self.memory = clean_memory(raw)
-        self._save()
-        return dict(self.memory)
+        return bool(c and c.get("local_only"))
 
     def view(self) -> dict:
         return {"has_token": self.has_token, "routes": list(self.routes),

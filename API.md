@@ -16,16 +16,33 @@ One address, `http://<hub>:1250`. With a token set, `/v1` and `/api` need `Autho
 - `GET /api/status`, `GET /api/metrics`, `GET /api/logs?since=`
 - `GET/POST /api/devices`, `PATCH/DELETE /api/devices/{id}` (changes need the token, or the window on the hub computer). A device is `{name, url, kind: qengine|lmstudio|openai, cloud?, always_on?, token?}`. Tokens are stored `0600` and never returned.
 - `GET /api/hub`; `PUT /api/hub/routes` `{name, device, match?, upstream_model?, position?}`; `DELETE /api/hub/routes/{name}?device=`. The same name on two computers is a fallback chain: the first one online answers. `match` is a glob such as `qwen4*`.
-- `PUT/DELETE /api/hub/channels/{name}` `{local_only, model?, memory?}`. `memory: true` also forces `local_only`; a field left out (`local_only`, `model`, `memory`) keeps its current value.
-- Memory lookup (token-guarded; with no token set, only the window on the hub computer): `GET/PUT /api/hub/memory` `{command: ["ssh","user@host","search-cmd"], timeout?: 8, max_snippets?: 5, max_chars?: 2000}` (the last two must be whole numbers). The command's output is cut off at 64 KB (the command is then killed with anything it started). The command is a non-empty list of strings and is never run through a shell. `GET /api/hub/memory/test` runs it with the query `test` and returns `{ok, count, ms, error?}` (never the notes).
+- `PUT/DELETE /api/hub/channels/{name}` `{local_only, model?}`; a field left out keeps its current value. A `memory` field from an older client is ignored.
 - Browsers: a request to `/api` or `/v1` from another site (`Sec-Fetch-Site` cross-site or same-site, or an `Origin` that is not the hub's own address) is refused with `403` unless it carries a valid bearer token. `/docs`, `/redoc` and `/openapi.json` are off.
 - `POST /api/hub/token/rotate` (token shown once; only its hash is stored), `DELETE /api/hub/token`
 - `POST /api/hub/resolve` `{model, channel?}` shows where a request would go.
 
 
-## Memory channels
+## Built-in memory (0.7.6)
 
-On a channel with `memory: true` the hub runs the memory command before the model answers (chat and tasks). The command gets `{"query": "<last user message, max 500 chars>"}` on stdin and prints `{"snippets":[{"text","source"}]}` or plain text lines. The notes are added as a system message at the front for that request only; they are never stored in `tasks.json` or logs, and the query is never logged. These requests are always local-only. The reply header `X-Monas-Memory` is `used`, `none` (nothing found) or `unavailable` (command failed, missing, timed out, or returned bad JSON); the request continues without notes in the last two cases.
+Always on; there is no switch. The hub keeps short facts about the user (`<data>/memory/`, owner-only, append-only log that is compacted) and adds the relevant ones to a request as ONE system message at the very front. Memory text is only given to computers that are not `cloud`: on a cloud route the hub skips it (no reroute, no failure). If a request fails over to a cloud computer, the memory message is removed first.
+
+Reply headers: `X-Monas-Memory` is `used`, `none`, `unavailable` or `skipped-cloud`; `X-Monas-Memory-Count`, `X-Monas-Memory-Ids` (up to 20 ids), `X-Monas-Memory-Chats` (past-chat snippets used). Request header `X-Monas-Memory-Exclude: id,id` (up to 50) leaves facts out of that request. Older hubs have `memory` keys in `hub.json` dropped on load.
+
+Chat commands, answered by the hub without a model call: `remember that ...`, `forget ...`, `forget everything` (only points to Settings; use the forget-all route to wipe). `forget ...` deletes a single clear match, otherwise it asks you to choose in Settings.
+
+All `/api/memory*` routes need the token (with no token set, only the window on the hub computer; otherwise `403`).
+- `GET /api/memory?q=&kind=&offset=&limit=&history=&ids=&recent=` list; `POST /api/memory` `{text, kind?, topic?, pinned?, rewrite?}` add (`409` at 2000 live facts; secrets and card/SSN-like text are refused with `422`).
+- `PATCH/DELETE /api/memory/{id}`. Delete erases the text from disk.
+- `GET /api/memory/stats`, `GET/PUT /api/memory/settings` `{auto_save: off|ask|on (default ask), memory_model, max_recall (1-20, default 8), use_past_chats (default true), embed_device, embed_model}`.
+- `POST /api/memory/recall` `{query}` shows which ids would be used (debug).
+- `GET /api/memory/pending`, `POST /api/memory/pending/{id}/keep|dismiss`. Proposals expire after 14 days. Forget suggestions are only ever proposals.
+- `GET /api/memory/export?format=json|markdown&download=1`, `POST /api/memory/import`.
+- `POST /api/memory/forget-all` `{confirm: "forget everything"}`.
+- `POST /api/memory/seed` re-imports the starter memory (deduplicated, source `seed`). The starter set (`monas/seed_memory.json`) loads once on the first start with an empty store (marker `seed.done`) and never again, even after Forget everything. Test-only env `MONAS_SEED=0` skips it.
+- Past chats: `GET /api/chat/search?q=&channel=&limit=` returns `{message_id, channel, role, ts, snippet, score}` (normal `/api` auth). `GET /api/memory/mine` status; `POST /api/memory/mine` `{channels?, since?}` starts "Learn from past chats" (local model only, resumable, pauses while a reply streams, at most 200 facts per run); `POST /api/memory/mine/cancel`.
+- Live updates: SSE `event: memory` `{what: facts|pending|settings|mine, n}`; never carries text.
+
+Saving: after a reply the hub itself answered in chat (`X-Monas-Thread`/`X-Monas-Msg`), a local model proposes up to 5 facts (Ask), saves them (On, with Undo for 10 minutes) or does nothing (Off). Plain API clients do not trigger it.
 
 ## Updates
 
@@ -131,6 +148,6 @@ When a device is notified (never for your own messages):
 - At most one per kind and channel per 20 s. TTL 3600, urgency normal, `Topic` per kind so a newer one replaces an older one still waiting.
 - A `404` or `410` from the push service removes the device.
 
-Payload (encrypted): `{kind, title, body, channel, tag, url}`. The text is generic: `monas · reply ready`, `monas · task needs approval`, `monas · import finished: 114 of 116 read`. With `preview` on, a reply's `body` is its first 100 characters, but never for a channel that is local only or has memory on, or when the request asked for local only.
+Payload (encrypted): `{kind, title, body, channel, tag, url}`. The text is generic: `monas · reply ready`, `monas · task needs approval`, `monas · import finished: 114 of 116 read`. With `preview` on, a reply's `body` is its first 100 characters, but never for a channel that is local only, when memory was used, or when the request asked for local only.
 
 Also new: `GET /sw.js` (the service worker; root scope, `Cache-Control: no-cache`, `Service-Worker-Allowed: /`) and a full web app manifest at `/ui/brand/manifest.webmanifest`. The environment variable `MONAS_PUSH_TEST_HOSTS` (`host:port`, comma separated, read once at start) lets tests use a fake push service over http; it is not for production.

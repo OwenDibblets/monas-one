@@ -217,6 +217,7 @@ class ChatStore:
         self.compact_min = 50
         self.now: Callable[[], float] = time.time
         self._gen: dict = {}
+        self.on_emit = None      # optional callable(message): the search index keeps itself current through this
         self._after: dict = {}   # (channel, question id) -> reply id, while the reply is waiting for its question to arrive
         self._load()
         self._fail_leftovers()
@@ -376,6 +377,12 @@ class ChatStore:
                 self.subs.discard(sub)
 
     def _emit(self, m: dict) -> None:
+        cb = self.on_emit
+        if cb is not None:
+            try:
+                cb(m)
+            except Exception:
+                pass
         self._publish(m["rev"], sse_event("msg", m, m["rev"]))
 
     def subscribe(self) -> Subscriber:

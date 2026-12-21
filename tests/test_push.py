@@ -649,7 +649,7 @@ def test_a_local_only_channel_never_puts_the_reply_in_the_notification(tmp_path)
     assert p["body"] == "Open monas to read it" and "secret" not in json.dumps(p)
 
 
-def test_a_memory_channel_is_generic_too(tmp_path):
+def test_a_reply_that_used_memory_is_generic_too(tmp_path):
     gate = {"open": True}
     c, app = hub(tmp_path, stream_upstream(["top ", "secret"], gate))
     app.state.chats.flush_every = 0.0
@@ -657,8 +657,7 @@ def test_a_memory_channel_is_generic_too(tmp_path):
 
     async def scenario():
         await set_up(app)
-        app.state.hub.set_memory({"command": ["true"]})
-        await call(app, "PUT", "/api/hub/channels/brain", {"memory": True})
+        app.state.store.add("Greets everyone with hi")
         view, ua = attach(app.state.push, fake, prefs={"preview": True})
         app.state.push.set_presence("p", False, "brain", view["id"])
         await call(app, "PUT", f"/api/chat/brain/messages/{ID1}", {"role": "user", "content": "hi"})

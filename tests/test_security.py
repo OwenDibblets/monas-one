@@ -56,16 +56,16 @@ def test_channel_names_match_case_insensitively_and_trimmed(tmp_path):
     c, rt, seen = make_hub(tmp_path)
     add(c, "cloud", "http://cloud.ts", cloud=True)
     c.put("/api/hub/routes", json={"name": "big", "device": "cloud"})
-    c.put("/api/hub/channels/MindCorpus", json={"local_only": True})
-    for label in ("mindcorpus", "  MINDCORPUS ", "MindCorpus"):
+    c.put("/api/hub/channels/Vault", json={"local_only": True})
+    for label in ("vault", "  VAULT ", "Vault"):
         r = ask(c, model="big", headers={"X-Monas-Channel": label})
         assert r.status_code == 403
         assert "x-monas-channel-known" not in r.headers
-    assert ask(c, model="big", channel=" mindcorpus ").status_code == 403 and not seen
+    assert ask(c, model="big", channel=" vault ").status_code == 403 and not seen
     # saving again with other casing replaces rather than duplicates; delete works case-insensitively
-    c.put("/api/hub/channels/MINDCORPUS", json={"local_only": True})
-    assert [x["name"] for x in c.get("/api/hub").json()["channels"]] == ["MINDCORPUS"]
-    assert c.delete("/api/hub/channels/mindcorpus").status_code == 200
+    c.put("/api/hub/channels/VAULT", json={"local_only": True})
+    assert [x["name"] for x in c.get("/api/hub").json()["channels"]] == ["VAULT"]
+    assert c.delete("/api/hub/channels/vault").status_code == 200
 
 
 def test_known_cloud_hosts_are_cloud_by_default_and_cannot_be_unflagged(tmp_path):

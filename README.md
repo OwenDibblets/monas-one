@@ -41,6 +41,6 @@ python -m monas client --url https://air.your-tailnet.ts.net
 
 Logs: `~/Library/Logs/monas.log`. Data: `~/.monas`. Stop the hub: `launchctl bootout gui/$(id -u)/dev.monas.hub`.
 
-## Memory notes (0.6.0)
+## Memory (0.7.6)
 
-Under Channels, turn on Memory for a channel to give its models notes from your Mindcorpus before they answer. Set the lookup command with `PUT /api/hub/memory` (for example `["ssh","you@m5-pro","search-cmd"]`; no shell is used) and check it with `GET /api/hub/memory/test`. Memory channels are always local-only, and notes are never saved to tasks or logs. See API.md.
+monas keeps short facts about you on the hub computer and gives the relevant ones to models on your own computers (never to cloud models). It is always on. In Settings > Memory choose how new facts are saved (Off, Ask, On), pick a small local Memory model, review proposals, and use Learn from past chats. In chat, say `remember that ...` or `forget ...`. See API.md.

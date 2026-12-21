@@ -8,9 +8,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from monas import memory as M
 from monas import updater as U
-from monas.hub import HubConfig, clean_memory, is_cloud_url
+from monas.hub import HubConfig, is_cloud_url
 from monas.server import create_app
 from monas.updater import Updater
 from tests.test_hub import add, ask, make_hub
@@ -23,60 +22,6 @@ def mem_cfg(code, **kw):
     return {"command": [sys.executable, "-c", code], **kw}
 
 
-# ---- 1, 2: memory command limits
-def test_endless_stdout_is_cut_and_killed():
-    t0 = time.time()
-    res = asyncio.run(M.fetch_notes(mem_cfg("while True: print('y'*1000)", timeout=20), "q"))
-    assert res.status == "unavailable" and "too much" in res.error and time.time() - t0 < 10
-
-
-def test_endless_stderr_is_cut_and_killed():
-    res = asyncio.run(M.fetch_notes(mem_cfg("import sys\nwhile True: sys.stderr.write('e'*1000)", timeout=20), "q"))
-    assert res.status == "unavailable" and "too much" in res.error
-
-
-def test_timeout_kills_grandchildren(tmp_path):
-    pidfile = tmp_path / "pid"
-    code = ("import subprocess,sys,time\n"
-            f"p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
-            f"open({str(pidfile)!r},'w').write(str(p.pid))\n"
-            "time.sleep(60)")
-    res = asyncio.run(M.fetch_notes(mem_cfg(code, timeout=1.5), "q"))
-    assert res.status == "unavailable" and "timed out" in res.error
-    pid = int(pidfile.read_text())
-    for _ in range(50):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
-        # a killed child lingers as a zombie until reaped by init; treat that as dead
-        try:
-            if "Z" in open(f"/proc/{pid}/stat").read().split(")")[-1][:3]:
-                break
-        except OSError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("grandchild survived")
-
-
-def test_fetch_notes_never_raises_on_deep_json():
-    code = "import sys; sys.stdout.write('[' * 200000)"
-    res = asyncio.run(M.fetch_notes(mem_cfg(code), "q"))
-    assert res.status == "unavailable"
-
-
-def test_deep_json_does_not_500_chat(tmp_path):
-    code = "import sys; sys.stdout.write('{\"snippets\":' + '[' * 200000)"
-    app = create_app(data_dir=tmp_path / "h", device_transport=httpx.MockTransport(lambda r: httpx.Response(404)))
-    c = TestClient(app, **LOCAL)
-    assert c.put("/api/hub/memory", json=mem_cfg(code)).status_code == 200
-    c.put("/api/hub/channels/brain", json={"memory": True})
-    r = c.post("/v1/chat/completions", headers={"X-Monas-Channel": "brain"},
-               json={"model": "x", "messages": [{"role": "user", "content": "hi"}]})
-    assert r.status_code != 500
-
-
 # ---- 3: CSRF
 def test_cross_site_requests_are_refused_without_a_token(tmp_path):
     c, rt, _ = make_hub(tmp_path)
@@ -84,7 +29,7 @@ def test_cross_site_requests_are_refused_without_a_token(tmp_path):
     assert c.get("/api/status", headers={"Sec-Fetch-Site": "same-site"}).status_code == 403
     assert c.post("/api/hub/token/rotate", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert not rt.hub.has_token
-    assert c.get("/api/hub/memory/test", headers={"Origin": "http://evil.example"}).status_code == 403
+    assert c.get("/api/memory/stats", headers={"Origin": "http://evil.example"}).status_code == 403
     assert c.get("/api/status", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
     assert c.get("/api/status", headers={"Sec-Fetch-Site": "none"}).status_code == 200
     assert c.get("/api/status", headers={"Origin": "http://127.0.0.1"}).status_code == 200
@@ -106,7 +51,7 @@ def test_changing_endpoints_need_the_token_or_the_local_window(tmp_path):
               remote.put("/api/hub/channels/x", json={"local_only": True}), remote.delete("/api/hub/channels/x"),
               remote.patch(f"/api/devices/{dev['id']}", json={"always_on": True}),
               remote.post("/api/devices", json={"name": "b", "url": "http://b.ts", "kind": "lmstudio"}),
-              remote.delete(f"/api/devices/{dev['id']}"), remote.put("/api/hub/memory", json={"command": ["x"]}),
+              remote.delete(f"/api/devices/{dev['id']}"), remote.put("/api/memory/settings", json={"auto_save": "on"}),
               remote.post("/api/update/check")):
         assert r.status_code == 403, r.request.url
     assert c.delete(f"/api/devices/{dev['id']}").status_code == 200
@@ -134,22 +79,6 @@ def test_wrong_typed_marker_values_count_as_zero_and_are_rewritten(tmp_path, bad
     (tmp_path / "boot.json").write_text(json.dumps({"version": ["x"], "healthy": {}, "started_at": None,
                                                     "unhealthy_starts": bad}))
     assert run(u.begin_start(restart=False))["action"] == "started"
-
-
-# ---- 6: memory config
-@pytest.mark.parametrize("bad", [{"timeout": float("nan")}, {"timeout": float("inf")}, {"timeout": 0}, {"timeout": -1},
-                                 {"timeout": 61}, {"max_snippets": 2.5}, {"max_snippets": "3"}, {"max_chars": None},
-                                 {"max_chars": True}])
-def test_bad_memory_numbers_are_rejected_and_not_saved(tmp_path, bad):
-    c, rt, _ = make_hub(tmp_path)
-    assert c.put("/api/hub/memory", json={"command": ["ok"]}).status_code == 200
-    # json cannot carry NaN/Infinity strictly, but python's encoder (and many clients) send them anyway
-    r = c.put("/api/hub/memory", content=json.dumps({"command": ["bad"], **bad}),
-              headers={"content-type": "application/json"})
-    assert r.status_code == 400
-    assert c.get("/api/hub/memory").json()["command"] == ["ok"]
-    with pytest.raises(ValueError):
-        clean_memory({"command": ["x"], **bad})
 
 
 # ---- 7, 8: local-only and channel
@@ -251,8 +180,7 @@ def test_docs_are_off(tmp_path):
 
 
 # ---- 14: UI
-def test_ui_pins_the_update_source_and_keeps_memory_limits():
+def test_ui_pins_the_update_source():
     from pathlib import Path
     html = (Path(__file__).resolve().parent.parent / "monas" / "ui" / "index.html").read_text()
     assert 'id="upsave"' not in html and "<input class=\"field\" id=\"uprepo\"" not in html
-    assert "max_snippets" in html and "max_chars" in html

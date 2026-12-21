@@ -10,6 +10,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import os
 import re
 import socket
 import time
@@ -30,8 +31,14 @@ from .batch import BatchEngine, BatchError
 from .blobs import MAX_BLOB, BlobError
 from .chatstore import MAX_BODY, ChatError, ChatStore, norm_channel, sse_stream
 from .devices import DeviceRegistry, normalize_url
-from . import memory as mem
-from .hub import (HubConfig, MEMORY_TIMEOUT_DEFAULT, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
+from . import extract as mx
+from . import memstore
+from . import recall as rc
+from .chatindex import ChatIndex, past_chat_hits
+from .embed import Embedder
+from .mine import MineJob
+from .memwork import MemoryWorker
+from .hub import (HubConfig, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
                   machine_host_names, needs_auth, split_channel)
 from .push import PushService, install as install_push
 from .parser import StreamSplitter, parse_reply
@@ -56,7 +63,6 @@ class BodyTooLarge(HTTPException):
     def __init__(self):
         super().__init__(413, "Request body is over 24 MB")
 LOCAL_HEADER = "x-monas-local-only"
-MEMORY_BREAKER_SECONDS = 30.0
 PLACEHOLDER = (
     "<!doctype html><title>monas one</title><body style='font-family:system-ui;padding:2rem'>"
     "<h1>monas one is running</h1><p>The UI files are missing. The API still works at "
@@ -221,7 +227,12 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     running: set = set()
     gen_jobs: dict = {}      # (channel id, reply id) -> the task writing that reply
     gen_stopped: set = set()  # replies you stopped: they keep what was written and count as finished
-    memory_breaker = {"until": 0.0}
+    store = memstore.MemoryStore(data_dir / "memory")      # built-in memory (monas/memstore.py), always on
+    store.on_change = lambda what: chats._publish(None, chatstore.sse_event("memory", {"what": what, "n": time.time()}))
+    chatindex = ChatIndex(chats)                          # search over every stored chat message (monas/chatindex.py)
+    chats.on_emit = chatindex.touch
+    app_seed = store.seed_once() if os.environ.get("MONAS_SEED", "1") != "0" else None                          # starter memory, once, on the first start with an empty store
+    streaming: dict = {}     # device id -> replies being written right now (the memory worker waits for a free device)
 
     app = FastAPI(title="monas one", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub, app.state.devices, app.state.router, app.state.logs = hub, devices, router, logs
@@ -244,20 +255,84 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         for key in [k for k in upstreams if device_id is None or k[0] == device_id]:
             await upstreams.pop(key).close()
 
-    async def prepare_memory(messages: list, channel: str | None) -> tuple[list, str | None]:
-        """For a memory channel: fetch notes and put them at the front. Returns (messages, status or None).
+    async def find_device(name: str):
+        devs = await router._snapshot()
+        return router._find(devs, name)
 
-        The returned list is a copy used for this request only; the notes are never stored or logged.
-        """
-        if not hub.has_memory(channel):
-            return messages, None
-        if time.monotonic() < memory_breaker["until"]:
-            return messages, "unavailable"   # the memory host failed a moment ago: do not make this request wait again
-        res = await mem.fetch_notes(hub.memory, mem.last_user_text(messages))
-        memory_breaker["until"] = time.monotonic() + MEMORY_BREAKER_SECONDS if res.status == "unavailable" else 0.0
-        if res.status == "used":
-            return mem.inject(messages, res.snippets), "used"
-        return messages, res.status
+    embedder = Embedder(store, find_device, devices.auth_headers, device_transport)
+    app.state.store, app.state.embedder = store, embedder
+
+    async def prepare_memory(messages: list, hit: "dict | None", exclude: "set | None" = None,
+                             current: "str | None" = None) -> tuple:
+        """Recall saved facts (and short snippets from other past chats) for this request.
+        Returns (messages, status, fact ids, memory message or None, number of past-chat snippets).
+
+        status: used | none | unavailable | skipped-cloud. Everything goes into ONE system message at the very front,
+        for this request only (a copy: it is never stored in chat history, tasks or logs). A non-local route
+        never receives it: with a cloud device the injection is skipped."""
+        try:
+            live = store.live()
+            res = rc.Recall()
+            if live:
+                cos = None
+                if embedder.enabled():
+                    cos = await embedder.scores(rc.last_user_text(messages), live)
+                res = rc.recall(live, messages, k=store.settings["max_recall"], exclude=exclude, cosine=cos)
+            chat_hits = []
+            if store.settings.get("use_past_chats", True):
+                chat_hits = past_chat_hits(chatindex, rc.last_user_text(messages), current)
+        except Exception as exc:
+            logs.add("error", f"memory recall failed: {exc.__class__.__name__}")
+            return messages, "unavailable", [], None, 0
+        if not res.items and not chat_hits:
+            return messages, "none", [], None, 0
+        if hit is None or hit["device"].get("cloud"):
+            return messages, "skipped-cloud", [], None, 0
+        out = rc.inject(messages, rc.format_block(res.items, chat_hits))
+        return out, "used", res.ids, out[0], len(chat_hits)
+
+    def memory_headers(status: str, ids: list, chat_n: int = 0) -> dict:
+        h = {"X-Monas-Memory": status, "X-Monas-Memory-Count": str(len(ids)), "X-Monas-Memory-Chats": str(chat_n)}
+        if ids:
+            h["X-Monas-Memory-Ids"] = ",".join(ids[:20])
+        return h
+
+    def keep_memory_local(req: dict, hit: dict, mem_msg) -> bool:
+        """Router-level guard: the memory message must never reach a non-local device (a failover can change the device).
+        Removes it from the request when the chosen device is a cloud one. Returns True when it removed it."""
+        if mem_msg is not None and hit["device"].get("cloud"):
+            req["messages"] = [m for m in req["messages"] if m is not mem_msg]
+            return True
+        return False
+
+    async def mem_call_model(channel: str, hint: "str | None", messages: list):
+        """One local, non-streaming call for the extractor. Never a cloud device. None when no local model answers."""
+        model = store.settings.get("memory_model") or hint or hub.default_model(channel) or None
+        try:
+            hit = await router.resolve(model, channel, force_local=True)
+        except NoRoute:
+            return None
+        if hit["device"].get("cloud"):
+            return None
+        req = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 700}
+        use_auto(req, hit)
+        comp = await upstream_for(hit).complete(req)
+        return _resolve(comp, None)[1]
+
+    async def mem_busy(hint: "str | None") -> bool:
+        if not any(streaming.values()):
+            return False
+        try:
+            model = store.settings.get("memory_model") or hint or None
+            hit = await router.resolve(model, None, force_local=True)
+            return streaming.get(hit["device"]["id"], 0) > 0
+        except Exception:
+            return True
+
+    memwork = MemoryWorker(store, mem_call_model, mem_busy, logs.add)
+    app.state.memwork = memwork
+    mine = MineJob(store, chats, memwork, lambda: any(streaming.values()), logs.add)   # 'Learn from past chats'
+    app.state.mine, app.state.chatindex = mine, chatindex
 
     def use_auto(req: dict, hit: dict, asked: "str | None" = None) -> None:
         """When the hub chose the model (the request named none), write the choice into the request.
@@ -266,7 +341,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             hit["asked"] = req.get("model") if asked is None else asked
             req["model"] = hit["auto_model"]
 
-    async def complete_with_failover(req: dict, hit: dict, channel: str | None, force_local: bool):
+    async def complete_with_failover(req: dict, hit: dict, channel: str | None, force_local: bool, mem_msg=None):
         """Complete on the chosen device; if it cannot be reached, drop the stale probe and try the next route once."""
         try:
             return await upstream_for(hit).complete(req), hit
@@ -278,16 +353,16 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         asked = hit.get("asked") if hit.get("auto_model") else req.get("model")
         hit = await router.resolve(asked, channel, force=True, force_local=force_local, exclude={hit["device"]["id"]})
         use_auto(req, hit, asked)
+        keep_memory_local(req, hit, mem_msg)
         return await upstream_for(hit).complete(req), hit
 
     async def run_completion(messages: list, model: str | None, channel: str | None, force_local: bool) -> dict:
         """One non-streaming completion through the router, used by tasks."""
         _, req = split_channel({"model": model, "messages": messages, "channel": channel}, {}, hub)
-        force_local = force_local or hub.has_memory(channel)
         hit = await router.resolve(req.get("model"), channel, force_local=force_local)
         use_auto(req, hit)
-        req["messages"], _ = await prepare_memory(req["messages"], channel)
-        comp, hit = await complete_with_failover(req, hit, channel, force_local)
+        req["messages"], _st, _ids, mem_msg, _n = await prepare_memory(req["messages"], hit)
+        comp, hit = await complete_with_failover(req, hit, channel, force_local, mem_msg)
         reasoning, content, _calls = _resolve(comp, None)
         return {"content": content, "reasoning": reasoning, "device": hit["device"]["name"]}
 
@@ -314,7 +389,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         job.add_done_callback(running.discard)
 
 
-    # ---- batch screenshot import: the same routing and upstream as chat, never the memory hook ----
+    # ---- batch screenshot import: the same routing and upstream as chat, never the memory recall ----
     async def batch_route(model: str, channel: "str | None", local_only: bool, exclude: "set | None" = None) -> dict:
         force_local = bool(local_only) or hub.is_local_only(channel)
         try:
@@ -373,6 +448,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     @app.on_event("startup")
     async def _batch_resume():
         batch.kick()          # a job that was running when the hub stopped continues with its next chunk
+
+    @app.on_event("startup")
+    async def _mine_resume():
+        mine.resume()           # a 'Learn from past chats' job that was running when the hub stopped carries on
 
     @app.on_event("shutdown")
     async def _batch_stop():
@@ -712,7 +791,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             model = payload.get("model") if isinstance(payload.get("model"), str) else None
             if not model and channel:
                 model = hub.default_model(channel)
-            hit = await router.resolve(model, channel, force_local=hub.has_memory(channel))
+            hit = await router.resolve(model, channel)
             await upstream_for(hit).warm()
             return {"ok": True, "device": hit["device"]["name"], "ms": int((time.perf_counter() - t0) * 1000)}
         except NoRoute as exc:
@@ -930,8 +1009,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         try:
             return hub.set_channel(
                 name, flag_true(payload["local_only"]) if "local_only" in payload else None,
-                (payload.get("model") or None) if "model" in payload else _UNSET,
-                flag_true(payload["memory"]) if "memory" in payload else None)
+                (payload.get("model") or None) if "model" in payload else _UNSET)   # an old client's "memory" is ignored
         except ValueError as exc:
             return _err(400, str(exc))
 
@@ -941,30 +1019,6 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         if not hub.remove_channel(name):
             return _err(404, "No such channel", "not_found")
         return {"ok": True}
-
-    @app.get("/api/hub/memory")
-    async def get_memory(request: Request):
-        _privileged(request)
-        return hub.memory or {"command": [], "timeout": MEMORY_TIMEOUT_DEFAULT, "max_snippets": 5, "max_chars": 2000}
-
-    @app.put("/api/hub/memory")
-    async def put_memory(payload: dict, request: Request):
-        _privileged(request)
-        try:
-            out = hub.set_memory(payload)
-            memory_breaker["until"] = 0.0
-            return out
-        except ValueError as exc:
-            return _err(400, str(exc))
-
-    @app.get("/api/hub/memory/test")
-    async def test_memory(request: Request):
-        _privileged(request)
-        res = await mem.fetch_notes(hub.memory, "test")  # snippet text is never returned
-        out = {"ok": res.status != "unavailable", "count": len(res.snippets), "ms": res.ms}
-        if res.error:
-            out["error"] = res.error
-        return out
 
     @app.post("/api/hub/token/rotate")
     async def rotate_token(request: Request):
@@ -1041,6 +1095,15 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             since = int(request.headers["last-event-id"])
         return StreamingResponse(sse_stream(chats, since), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/chat/search")
+    async def chat_search(request: Request):
+        q = (request.query_params.get("q") or "").strip()
+        if not q:
+            raise ChatError(400, "q is required")
+        ch = request.query_params.get("channel")
+        return {"q": q[:200], "results": [{k: v for k, v in r.items() if k not in ("matched", "terms")} for r in chatindex.search(
+            q, norm_channel(ch) if ch else None, int_param(request, "limit", 20, 1, 50))]}
 
     @app.get("/api/chat/{ch}/messages")
     async def chat_messages(ch: str, request: Request):
@@ -1192,6 +1255,189 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     async def prefs_put(request: Request):
         return chats.put_prefs(await json_body(request))
 
+    # ---- built-in memory (monas/memstore.py): always on; token-guarded like the rest of /api ----
+    @app.exception_handler(memstore.MemError)
+    async def mem_error(request: Request, exc: memstore.MemError):
+        return _err(exc.status, exc.message, exc.code)    # messages never contain fact text
+
+    _KIND_VERB = {"prefers": "preference", "likes": "preference", "loves": "preference", "hates": "preference",
+                  "dislikes": "preference", "enjoys": "preference", "plans": "plan", "wants": "plan"}
+
+    def infer_kind(text: str) -> str:
+        return _KIND_VERB.get(str(text).split(" ", 1)[0].lower(), "fact")
+
+    def run_memory_command(cmd: dict) -> str:
+        """Do 'remember that ...' / 'forget ...' now and return the short reply. The reply never repeats saved text."""
+        try:
+            if cmd["op"] == "remember":
+                _, st = store.add(cmd["text"], infer_kind(cmd["text"]), None, "user")
+                return "Saved to memory." if st == "created" else "That was already in memory."
+            if cmd["op"] == "forget_all":
+                return "To erase everything, open Settings, then Memory, then Forget everything. It asks you to type a confirmation."
+            found = mx.match_for_forget(cmd["text"], store.live())
+            if not found:
+                return "I couldn't find a saved memory like that."
+            if len(found) > 1:
+                return f"{len(found)} memories match. Open Settings, then Memory, to pick which to remove."
+            store.delete(found[0]["id"])
+            return "Forgot it."
+        except memstore.MemError as exc:
+            if exc.code == "secret":
+                return "I didn't save that: it looks like a password, key or ID number."
+            if exc.code == "full":
+                return "Memory is full. Delete some memories in Settings first."
+            return "I couldn't save that."
+
+    def _mem_int(request: Request, name: str, default: int, low: int, high: int) -> int:
+        raw = request.query_params.get(name)
+        if raw in (None, ""):
+            return default
+        try:
+            v = int(raw)
+        except ValueError:
+            raise memstore.MemError(f"{name} must be a whole number")
+        return max(low, min(v, high))
+
+    @app.get("/api/memory")
+    async def mem_list(request: Request):
+        _privileged(request)
+        kind = request.query_params.get("kind") or ""
+        if kind and kind not in memstore.KINDS:
+            raise memstore.MemError("kind must be one of " + ", ".join(memstore.KINDS))
+        ids = [i for i in (request.query_params.get("ids") or "").split(",") if i][:50]
+        return store.list(q=(request.query_params.get("q") or "")[:100], kind=kind, offset=_mem_int(request, "offset", 0, 0, 10**6),
+                          limit=_mem_int(request, "limit", 50, 1, 200), history=request.query_params.get("history") in ("1", "true"),
+                          ids=ids or None, recent=request.query_params.get("recent") in ("1", "true"))
+
+    @app.post("/api/memory")
+    async def mem_add(request: Request):
+        _privileged(request)
+        b = await json_body(request)
+        text = mx.neutralize(b["text"]) if b.get("rewrite") is True and isinstance(b.get("text"), str) else b.get("text")
+        kind = b.get("kind") or (infer_kind(text) if b.get("rewrite") is True and isinstance(text, str) else None)
+        rec, st = store.add(text, kind, b.get("topic"), "user", pinned=b.get("pinned") is True)
+        return JSONResponse({"memory": rec, "status": st}, status_code=201 if st == "created" else 200)
+
+    @app.get("/api/memory/mine")
+    async def mem_mine_status(request: Request):
+        _privileged(request)
+        return mine.status()
+
+    @app.post("/api/memory/mine")
+    async def mem_mine_start(request: Request):
+        _privileged(request)
+        b = await json_body(request)
+        chs, since = b.get("channels"), b.get("since")
+        if chs is not None and not (isinstance(chs, list) and len(chs) <= 200 and all(isinstance(c, str) for c in chs)):
+            raise memstore.MemError("channels must be a list of chat names")
+        if since is not None and (isinstance(since, bool) or not isinstance(since, (int, float)) or since < 0):
+            raise memstore.MemError("since must be a time stamp")
+        names = None
+        if chs:
+            try:
+                names = [norm_channel(c) for c in chs]
+            except ChatError as exc:
+                raise memstore.MemError(exc.message)
+        return mine.start(names, since)
+
+    @app.post("/api/memory/mine/cancel")
+    async def mem_mine_cancel(request: Request):
+        _privileged(request)
+        return await mine.cancel()
+
+    @app.post("/api/memory/seed")
+    async def mem_seed(request: Request):
+        _privileged(request)
+        return store.seed_import()
+
+    @app.get("/api/memory/stats")
+    async def mem_stats(request: Request):
+        _privileged(request)
+        return {**store.stats(), "extractor": dict(memwork.stats), "embeddings": embedder.enabled(), "mining": mine.state.get("status")}
+
+    @app.get("/api/memory/settings")
+    async def mem_settings_get(request: Request):
+        _privileged(request)
+        return {**store.settings, "modes": list(memstore.AUTO_MODES)}
+
+    @app.put("/api/memory/settings")
+    async def mem_settings_put(request: Request):
+        _privileged(request)
+        return store.put_settings(await json_body(request))
+
+    @app.post("/api/memory/forget-all")
+    async def mem_forget_all(request: Request):
+        _privileged(request)
+        b = await json_body(request)
+        if b.get("confirm") != "forget everything":
+            raise memstore.MemError("Send {\"confirm\": \"forget everything\"} to erase all memory")
+        return {"ok": True, "deleted": store.forget_all()}
+
+    @app.get("/api/memory/export")
+    async def mem_export(request: Request):
+        _privileged(request)
+        data = store.export()
+        fmt = request.query_params.get("format", "json")
+        head = {"Content-Disposition": f'attachment; filename="monas-memory.{"md" if fmt == "markdown" else "json"}"',
+                "Cache-Control": "no-store"} if request.query_params.get("download") in ("1", "true") else {"Cache-Control": "no-store"}
+        if fmt == "markdown":
+            lines = ["# monas memory", ""]
+            for kind in memstore.KINDS:
+                rows = [r for r in data["memories"] if r["kind"] == kind]
+                if rows:
+                    lines += [f"## {kind}", ""] + [f"- {r['text']}" + (" (pinned)" if r.get("pinned") else "") for r in rows] + [""]
+            return Response("\n".join(lines), media_type="text/markdown; charset=utf-8", headers=head)
+        if fmt != "json":
+            raise memstore.MemError("format must be json or markdown")
+        return JSONResponse(data, headers=head)
+
+    @app.post("/api/memory/import")
+    async def mem_import(request: Request):
+        _privileged(request)
+        return store.import_(await json_body(request))
+
+    @app.get("/api/memory/pending")
+    async def mem_pending(request: Request):
+        _privileged(request)
+        return {"pending": store.pending()}
+
+    @app.post("/api/memory/pending/{pid}/keep")
+    async def mem_keep(pid: str, request: Request):
+        _privileged(request)
+        return {"memory": store.keep(pid)}
+
+    @app.post("/api/memory/pending/{pid}/dismiss")
+    async def mem_dismiss(pid: str, request: Request):
+        _privileged(request)
+        if not store.dismiss(pid):
+            raise memstore.MemError("No such proposal", 404, "not_found")
+        return {"ok": True}
+
+    @app.post("/api/memory/recall")
+    async def mem_recall(request: Request):
+        """Debug: what would be recalled for this text. Ids and scores; the text too (this route is token-guarded)."""
+        _privileged(request)
+        b = await json_body(request)
+        q = b.get("query")
+        if not isinstance(q, str) or not q.strip():
+            raise memstore.MemError("query must be text")
+        live = store.live()
+        cos = await embedder.scores(q, live) if embedder.enabled() else None
+        res = rc.recall(live, [{"role": "user", "content": q[:1500]}], k=store.settings["max_recall"], cosine=cos)
+        return {"ids": res.ids, "scores": res.scores, "count": len(res.items), "memories": [r["text"] for r in res.items]}
+
+    @app.patch("/api/memory/{mid}")
+    async def mem_patch(mid: str, request: Request):
+        _privileged(request)
+        return {"memory": store.update(mid, await json_body(request))}
+
+    @app.delete("/api/memory/{mid}")
+    async def mem_delete(mid: str, request: Request):
+        _privileged(request)
+        if not store.delete(mid):
+            raise memstore.MemError("No such memory", 404, "not_found")
+        return {"ok": True}
+
     # ---- the OpenAI-compatible address apps use --------------------------
     @app.get("/v1/models")
     async def models():
@@ -1209,28 +1455,46 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         http.state.resp_headers = resp_headers
         if channel and hub.channel(channel) is None:
             resp_headers["X-Monas-Channel-Known"] = "false"  # an unknown channel is never treated as local-only
-        if hub.has_memory(channel):
-            force_local = True  # memory notes never leave this network
-        try:
-            hit = await router.resolve(request.get("model"), channel, force_local=force_local)
-            use_auto(request, hit)
-        except NoRoute as exc:
-            kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
-            return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
-        if not request.get("messages"):
-            raise HTTPException(400, "messages is required")
-        if isinstance(request["messages"], list):
-            request["messages"], mem_status = await prepare_memory(request["messages"], channel)
-            if mem_status:
-                resp_headers["X-Monas-Memory"] = mem_status
-        backend = upstream_for(hit)
+        synthetic, mem_msg, user_text = None, None, ""
+        msgs = request.get("messages")
+        cmd = None
+        if isinstance(msgs, list) and msgs and not request.get("tools") and isinstance(msgs[-1], dict) and msgs[-1].get("role") == "user":
+            cmd = mx.parse_command(rc.last_user_text(msgs[-1:]))
+        if cmd:       # "remember that ..." / "forget ...": the hub answers by itself, no model is called
+            synthetic = run_memory_command(cmd)
+            hit = {"device": {"id": "monas", "name": "monas", "cloud": False}, "upstream_model": None, "route": None}
+            resp_headers.update(memory_headers("none", []))
+        else:
+            try:
+                hit = await router.resolve(request.get("model"), channel, force_local=force_local)
+                use_auto(request, hit)
+            except NoRoute as exc:
+                kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
+                return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
+            if not request.get("messages"):
+                raise HTTPException(400, "messages is required")
+            if isinstance(request["messages"], list):
+                user_text = rc.last_user_text(request["messages"])
+                skip = {x.strip() for x in http.headers.get("x-monas-memory-exclude", "").split(",") if x.strip()}
+                cur = http.headers.get("x-monas-thread") or channel or ""
+                if http.headers.get("x-monas-thread-enc") == "1":
+                    cur = unquote(cur)
+                try:
+                    cur = norm_channel(cur)
+                except ChatError:
+                    cur = None
+                request["messages"], mem_status, mem_ids, mem_msg, chat_n = await prepare_memory(
+                    request["messages"], hit, set(list(skip)[:50]), cur)
+                resp_headers.update(memory_headers(mem_status, mem_ids, chat_n))
+        backend = None if synthetic is not None else upstream_for(hit)
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
         tools = request.get("tools") or None
         http.state.tools = len(tools or [])
         stream = bool(request.get("stream"))
         cid = "chatcmpl-" + uuid.uuid4().hex[:24]
-        backend.last_stats = None
+        if backend is not None:
+            backend.last_stats = None
         t0 = time.perf_counter()
 
         def record(timings: dict) -> None:
@@ -1239,9 +1503,16 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
         # Plain chat streams live. Tool requests are buffered so tool calls can be parsed.
         if stream and not tools:
-            async def produce():
+            async def produce_raw():
                 """The reply as (kind, text) pieces: reasoning, content, error, then ('end', timings)."""
                 nonlocal hit, backend
+                if synthetic is not None:
+                    yield "content", synthetic
+                    now = time.perf_counter()
+                    timings = build_timings(t0, now, now, 0, 1, None)
+                    record(timings)
+                    yield "end", timings
+                    return
                 splitter = StreamSplitter(in_think=False)
                 first, pieces, retried = None, 0, False
                 while True:
@@ -1268,6 +1539,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                                 hit = await router.resolve(again, channel, force=True, force_local=force_local,
                                                            exclude={hit["device"]["id"]})
                                 use_auto(request, hit, again)
+                                keep_memory_local(request, hit, mem_msg)   # a cloud failover never gets the memory message
                             except NoRoute as nr:
                                 yield "error", f"\n[{nr}]"
                                 break
@@ -1284,6 +1556,18 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 if timings["gen_tps"]:
                     logs.add("info", f"stream {cid[-6:]} {timings['gen_tps']} tok/s via {hit['device']['name']}")
                 yield "end", timings
+
+            async def produce():
+                """produce_raw, counting this reply as running on its device while it streams."""
+                did = hit["device"]["id"]
+                streaming[did] = streaming.get(did, 0) + 1
+                inner = produce_raw()
+                try:
+                    async for item in inner:
+                        yield item
+                finally:
+                    streaming[did] = max(0, streaming.get(did, 1) - 1)
+                    await inner.aclose()
 
             def as_chunk(kind: str, text) -> str:
                 if kind == "end":
@@ -1363,9 +1647,15 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                                     try:
                                         pushsvc.reply_done(chan_id, time.monotonic() - reply_t0,
                                                            (chats.get(chan_id, msg_id) or {}).get("content", ""),
-                                                           private=force_local or hub.is_local_only(chan_id if chan_id != "_all" else ""))
+                                                           private=force_local or mem_msg is not None or hub.is_local_only(chan_id if chan_id != "_all" else ""))
                                     except Exception as exc:
                                         logs.add("error", f"push: {exc.__class__.__name__}")
+                                if status == "done" and synthetic is None:    # automatic saving: off the request path
+                                    try:
+                                        memwork.submit(chan_id, msg_id, user_text, (chats.get(chan_id, msg_id) or {}).get("content", ""),
+                                                       request.get("model"))
+                                    except Exception as exc:
+                                        logs.add("error", f"memory: {exc.__class__.__name__}")
                                 if status == "done":
                                     try:
                                         for text in parse_proposals((chats.get(chan_id, msg_id) or {}).get("content", "")):
@@ -1416,8 +1706,17 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
             return StreamingResponse(with_keepalive(live()), media_type="text/event-stream", headers=SSE_HEADERS)
 
+        if synthetic is not None:
+            return {"id": cid, "object": "chat.completion", "created": int(time.time()), "model": model,
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": synthetic}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+        did = hit["device"]["id"]
+        streaming[did] = streaming.get(did, 0) + 1
         try:
-            comp, hit = await complete_with_failover(request, hit, channel, force_local)
+            try:
+                comp, hit = await complete_with_failover(request, hit, channel, force_local, mem_msg)
+            finally:
+                streaming[did] = max(0, streaming.get(did, 1) - 1)
         except NoRoute as exc:
             kind = {403: "forbidden", 404: "no_route"}.get(exc.status, "unavailable")
             return JSONResponse({"error": {"message": str(exc), "type": kind}}, status_code=exc.status)
