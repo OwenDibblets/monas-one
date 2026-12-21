@@ -419,7 +419,11 @@
   .upstate b { font-weight: 700; } .upstate .m { font: 400 14px var(--mono); letter-spacing: .04em; }
   .restart { display: none; align-items: center; gap: var(--s3); font-weight: 700; margin-top: var(--s3); }
   .restart.on { display: flex; }
-  .mem-grid { display: grid; grid-template-columns: 1fr; gap: var(--s3); }
+  .mem-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .mem-grid > *, .memtools > * { min-width: 0; max-width: 100%; }
+  .mem-grid select, .memtools select, #memmodel { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+  #memset, #memset > div { min-width: 0; max-width: 100%; }
+  #settings { overflow-x: hidden; }
   .mem-grid label { display: flex; flex-direction: column; gap: var(--s1); font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
   .mem-grid input { font-family: var(--mono); letter-spacing: .04em; text-transform: none; }
   .restart i { position: relative; flex: 1; max-width: 160px; height: 2px; background: var(--line); overflow: hidden; }
@@ -836,9 +840,9 @@
   .memcard { border: 1px solid var(--line); padding: var(--s3); margin-top: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
   .memcard .t { font-weight: 700; letter-spacing: -.02em; }
   .memcard .acts, .memrow-acts { display: flex; gap: var(--s2); flex-wrap: wrap; }
-  .memtools { display: grid; grid-template-columns: 1fr; gap: var(--s2); margin-top: var(--s3); }
+  .memtools { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); margin-top: var(--s3); }
   @media (min-width: 560px) { .memtools { grid-template-columns: 1fr 160px; } }
-  .memitem { display: grid; grid-template-columns: 1fr; gap: var(--s2); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+  .memitem { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
   .memitem .tx { line-height: 1.4; overflow-wrap: anywhere; }
   .memitem .meta { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
   .memitem .tag.starter { border-style: dashed; }
