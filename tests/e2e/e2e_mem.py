@@ -57,7 +57,7 @@ with sync_playwright() as pw:
     ok('Prefers oolong tea' in A.inner_text('.memchip.prop'), 'proposal chip shows the fact under the reply (A)')
     B.wait_for_selector('.memchip.prop', timeout=8000); ok(True, 'proposal chip synced to the other phone (B)')
     A.screenshot(path='/tmp/mem_a_proposal.png')
-    B.evaluate("showView('settings')"); B.wait_for_selector('#mempend .memcard', timeout=8000)
+    B.evaluate("showView('settings'); spOpen('memory')"); B.wait_for_selector('#mempend .memcard', timeout=8000)
     ok('oolong' in B.inner_text('#mempend'), 'pending proposal listed in Settings > Memory (B)'); B.screenshot(path='/tmp/mem_b_pending.png', full_page=False)
     A.click('.memchip.prop button.keep'); A.wait_for_function("!document.querySelector('.memchip.prop')", timeout=6000)
     B.wait_for_function("document.querySelector('#memlist').innerText.includes('oolong')", timeout=8000)
@@ -103,7 +103,7 @@ with sync_playwright() as pw:
     A.screenshot(path='/tmp/mem_a_remember_this.png'); A.keyboard.press('Escape'); time.sleep(.3)
 
     # ---- 5. Settings panel: delete with confirm, filters, add
-    A.evaluate("showView('settings')"); A.wait_for_selector('#memlist .memitem', timeout=6000)
+    A.evaluate("showView('settings'); spOpen('memory')"); A.wait_for_selector('#memlist .memitem', timeout=6000)
     A.fill('#memnew', 'I prefer window seats'); A.click('#memadd'); A.wait_for_function("document.querySelector('#memlist').innerText.includes('Prefers window seats')", timeout=6000)
     ok(True, "adding by hand rewrites 'I prefer' to a neutral fact")
     A.select_option('#memkind', 'preference'); time.sleep(.8); ok('window' in A.inner_text('#memlist') and 'Latin' not in A.inner_text('#memlist'), 'kind filter works'); A.select_option('#memkind', '')
@@ -139,7 +139,7 @@ with sync_playwright() as pw:
             api(A, f"/api/chat/past{k}/messages/past{k}-m{i:03d}-bbbb", 'PUT', {"role": "user" if i % 2 == 0 else "assistant", "content": f"chat {k} note {i} about gardening tomatoes", "ts": time.time() - 500 + i})
     rules({"if": "gardening", "answer": add_fact("Grows tomatoes in the garden", "fact", "garden")})
     open('/tmp/mem_delay', 'w').write('1.5'); api(A, '/api/memory/settings', 'PUT', {'auto_save': 'ask'})
-    A.evaluate("showView('settings')"); A.wait_for_selector('#minego', timeout=6000); A.evaluate("document.querySelector('#memmine').scrollIntoView()")
+    A.evaluate("showView('settings'); spOpen('memory')"); A.wait_for_selector('#minego', timeout=6000); A.evaluate("document.querySelector('#memmine').scrollIntoView()")
     A.click('#minego'); A.wait_for_selector('#memmine .memprog', timeout=6000); time.sleep(.6); A.screenshot(path='/tmp/mem_a_mining.png')
     ok('chat' in A.inner_text('#memmine') and ' of ' in A.inner_text('#memmine'), 'progress card: ' + A.inner_text('#memmine').replace('\n', ' | ')[:60])
     A.wait_for_function("document.querySelector('#memmine').innerText.includes('Found')", timeout=40000); time.sleep(.4)
@@ -158,14 +158,14 @@ with sync_playwright() as pw:
 
     # ---- 10. starter memory badge (separate seeded hub), dark mode + reduced motion
     S_ctx, S = mk(SEEDED, color_scheme='dark', reduced_motion='reduce')
-    S.evaluate("showView('settings')"); S.wait_for_selector('#memlist .memitem', timeout=8000)
+    S.evaluate("showView('settings'); spOpen('memory')"); S.wait_for_selector('#memlist .memitem', timeout=8000)
     ok(S.locator('#memlist .tag.starter').count() > 0, "starter facts show a 'starter' badge"); ok(str(SEEDN) in S.inner_text('#memcap'), 'starter set count shown: ' + S.inner_text('#memcap'))
     S.evaluate("document.querySelector('#memset').scrollIntoView()"); time.sleep(.5); S.screenshot(path='/tmp/mem_s_dark_settings.png')
     S.evaluate("document.querySelector('#memseed').scrollIntoView()"); time.sleep(.3); S.screenshot(path='/tmp/mem_s_dark_actions.png')
 
     # ---- 11. desktop width
     D_ctx, D = mk(color_scheme='light', viewport={'width': 1280, 'height': 820}, has_touch=False, is_mobile=False)
-    D.evaluate("showView('settings')"); time.sleep(.8); D.evaluate("document.querySelector('#memset').scrollIntoView()"); time.sleep(.4); D.screenshot(path='/tmp/mem_d_settings.png')
+    D.evaluate("showView('settings'); spOpen('memory')"); time.sleep(.8); D.evaluate("document.querySelector('#memset').scrollIntoView()"); time.sleep(.4); D.screenshot(path='/tmp/mem_d_settings.png')
     D.evaluate("showView('chat')"); time.sleep(.6); D.fill('#ssearch', 'Kyoto'); time.sleep(1.0); D.screenshot(path='/tmp/mem_d_search.png')
     br.close()
 print('page errors:', errs[:5])

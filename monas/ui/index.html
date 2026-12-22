@@ -424,6 +424,33 @@
   .mem-grid select, .memtools select, #memmodel { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
   #memset, #memset > div { min-width: 0; max-width: 100%; }
   #settings { overflow-x: hidden; }
+  /* settings as two levels, like the Claude app: a list of grouped rows, and a page per row with a back button */
+  #settings .set { display: none; padding: 0; border: 0; gap: var(--s2); }
+  #settings .set.sp-on:not([hidden]) { display: grid; }
+  #settings .set + .set { margin-top: var(--s5); }
+  #settings .set > h3 { font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 0 var(--s1); }
+  #settings.sp-single .set > h3 { display: none; }
+  #settings .set.card > :not(h3) { border: 1px solid var(--line); padding: var(--s4); }
+  .sphead { display: grid; grid-template-columns: var(--tap) 1fr var(--tap); align-items: center; gap: var(--s2); margin: 0 0 var(--s5); position: sticky; top: calc(var(--s2) * -1); background: var(--bg); z-index: 2; padding: var(--s2) 0; }
+  .sphead[hidden] { display: none; }
+  .sphead h2 { margin: 0; text-align: center; font: 700 17px var(--sans); letter-spacing: -.02em; }
+  #settings.sp-page .sphub { display: none; }
+  #settings:not(.sp-page) #sethub { display: flex; }
+  #sethub { display: none; flex-direction: column; gap: var(--s5); }
+  .spacct { display: flex; align-items: center; gap: var(--s4); border: 1px solid var(--line); padding: var(--s4); margin-bottom: var(--s5); min-width: 0; }
+  .spacct .avatar { width: 44px; height: 44px; font-size: 18px; flex: none; }
+  .spacct > div { min-width: 0; } .spacct b { display: block; font-weight: 700; letter-spacing: -.02em; }
+  .spacct .sub { margin: 2px 0 0; overflow-wrap: anywhere; }
+  .spgroup { display: flex; flex-direction: column; border: 1px solid var(--line); }
+  .sprow { display: flex; align-items: center; gap: var(--s4); width: 100%; min-height: 56px; padding: 0 var(--s4); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: 400 16px var(--sans); letter-spacing: -.01em; text-align: left; cursor: pointer; }
+  .sprow:first-child { border-top: 0; }
+  .sprow:active { background: var(--text); color: var(--bg); }
+  .sprow svg { width: 22px; height: 22px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .sprow .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sprow .v2 { color: var(--muted); font-size: 15px; white-space: nowrap; }
+  .sprow:active .v2 { color: inherit; }
+  .sprow .chev { width: 18px; height: 18px; color: var(--muted); }
+  .sprow[hidden] { display: none; }
   .mem-grid label { display: flex; flex-direction: column; gap: var(--s1); font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
   .mem-grid input { font-family: var(--mono); letter-spacing: .04em; text-transform: none; }
   .restart i { position: relative; flex: 1; max-width: 160px; height: 2px; background: var(--line); overflow: hidden; }
@@ -551,7 +578,10 @@
      the home-indicator inset is gone (the keys cover it) and the composer keeps the small gap it has everywhere else,
      so it sits right on the keys. The padding change lands in the same frame as the resize: nothing jumps when focusing. */
   body.kb { --safe-b: 0px; }
-  body.kb #dock { display: none; }
+  /* while typing the menu bar moves to the top (under the header) instead of sitting above the keys, and the screen below it makes room */
+  body.kb #dock { --dock-h: 44px; bottom: auto; top: calc(var(--top) + var(--safe-t) + 2px); }
+  body.kb #compbtn { --dock-w: 52px; }
+  body.kb .view { top: 54px; }
   body.kb #composerwrap { padding-bottom: var(--s2); }
   body.kb .tfoot { padding-bottom: var(--s3); }
   body.kb .view:not(#chat) { padding-bottom: var(--s5); }
@@ -998,8 +1028,10 @@
 
   <!-- SETTINGS -->
   <section id="settings" class="view"><div class="col wide">
-    <h2 class="vt">Settings</h2>
-    <p class="sub" id="setsub"></p>
+    <div class="sphead" id="sphead" hidden><button class="round" id="spback" type="button" aria-label="Back to settings"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="sptitle"></h2><span></span></div>
+    <h2 class="vt sphub">Settings</h2>
+    <div class="spacct sphub"><span class="avatar">m</span><div><b>monas one</b><p class="sub" id="setsub"></p></div></div>
+    <div id="sethub"></div>
 
     <div class="set"><h3>Connect an app</h3><div>
       <div class="kv"><span class="v" id="baseurl"></span><button class="btn small" id="copy">Copy</button></div>
@@ -1265,10 +1297,63 @@ const DOCK = ['chat', 'tasks', 'computers'];   // swipe order, same as the dock
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const refreshers = { computers: loadComputers, settings: loadSettings, chat: loadHubData, tasks: loadTasks };
 let lastMain = 'chat';   // the screen Settings returns to
+
+/* ---- settings: hub of rows -> one page per row ---- */
+const SPI = {
+  plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>', sync: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
+  brain: '<path d="M12 4v16M12 6c-3-3-8 0-6 4-3 1-2 6 1 6 0 3 4 4 5 2M12 6c3-3 8 0 6 4 3 1 2 6-1 6 0 3-4 4-5 2"/>', bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
+  image: '<rect x="3" y="4" width="18" height="16"/><path d="M3 16l5-5 4 4 3-3 6 6M9 9h.01"/>', gauge: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/>',
+  down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', list: '<path d="M4 6h16M4 12h16M4 18h10"/>' };
+const SP = [
+  { g: 0, id: 'connect', label: 'Connect an app', icon: 'plug', sets: ['Connect an app', 'Access token'], card: true },
+  { g: 0, id: 'sync', label: 'Sync', icon: 'sync', sets: ['Sync'], card: true },
+  { g: 1, id: 'memory', label: 'Memory', icon: 'brain', sets: ['Memory'], val: () => (typeof MEM !== 'undefined' && MEM.stats && MEM.stats.live) ? String(MEM.stats.live) : '' },
+  { g: 1, id: 'notifications', label: 'Notifications', icon: 'bell', sets: ['Notifications'] },
+  { g: 1, id: 'import', label: 'Screenshot import', icon: 'image', sets: ['Screenshot import'] },
+  { g: 2, id: 'speed', label: 'Speed', icon: 'gauge', sets: ['Speed'], card: true },
+  { g: 2, id: 'updates', label: 'Updates', icon: 'down', sets: ['Updates'], card: true, val: () => (typeof status !== 'undefined' && status && status.version) ? 'v' + status.version : '' },
+  { g: 2, id: 'activity', label: 'Activity', icon: 'list', sets: ['Activity'] },
+];
+let spPage = '';
+const spSets = (pg) => [...document.querySelectorAll('#settings .set')].filter(e => pg.sets.includes(e.querySelector(':scope > h3')?.textContent.trim()));
+function spBuild() {
+  const hub = $('#sethub'); if (!hub || hub._built) return; hub._built = true;
+  for (const g of [0, 1, 2]) {
+    const grp = el('div', { class: 'spgroup' });
+    for (const pg of SP.filter(x => x.g === g)) {
+      const b = el('button', { class: 'sprow', type: 'button', 'data-sp': pg.id, onclick: () => spOpen(pg.id) });
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPI[pg.icon]}</svg><span class="l"></span><span class="v2"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>`;
+      b.querySelector('.l').textContent = pg.label; grp.append(b);
+    }
+    hub.append(grp);
+  }
+  SP.forEach(pg => { const ss = spSets(pg); ss.forEach(e => e.classList.toggle('card', !!pg.card)); });
+}
+function spRefresh() {
+  spBuild();
+  for (const pg of SP) {
+    const row = document.querySelector(`.sprow[data-sp="${pg.id}"]`); if (!row) continue;
+    const ss = spSets(pg); row.hidden = !ss.some(e => !e.hidden);
+    const v = pg.val ? pg.val() : ''; const t = row.querySelector('.v2'); if (t.textContent !== v) t.textContent = v;
+  }
+  document.querySelectorAll('.spgroup').forEach(g => { g.hidden = ![...g.children].some(c => !c.hidden); });
+}
+function spOpen(id) {
+  const pg = SP.find(x => x.id === id); if (!pg) return; spBuild(); spPage = id;
+  const st = $('#settings'); st.classList.add('sp-page'); st.classList.toggle('sp-single', pg.sets.length === 1);
+  document.querySelectorAll('#settings .set').forEach(e => e.classList.remove('sp-on')); spSets(pg).forEach(e => e.classList.add('sp-on'));
+  $('#sptitle').textContent = pg.label; $('#sphead').hidden = false; st.scrollTop = 0;
+}
+function spHub() {
+  spPage = ''; const st = $('#settings'); st.classList.remove('sp-page', 'sp-single');
+  document.querySelectorAll('#settings .set').forEach(e => e.classList.remove('sp-on')); $('#sphead').hidden = true; spRefresh();
+}
+$('#spback').addEventListener('click', spHub);
+setInterval(() => { if (activeView() === 'settings' && !spPage) spRefresh(); }, 1500);
 function showView(name, dir) {
   const was = activeView();
   if (!dir && was && was !== name && DOCK.includes(was) && DOCK.includes(name)) dir = DOCK.indexOf(name) > DOCK.indexOf(was) ? 'next' : 'prev';
-  if (name !== 'settings') lastMain = name;
+  if (name !== 'settings') { lastMain = name; if (spPage) spHub(); }
   VIEWS.forEach(v => $('#' + v).classList.toggle('on', v === name));
   if (dir && !reduceMotion.matches) {   // a short slide, only for swipes
     const v = $('#' + name); v.classList.remove('from-r', 'from-l'); void v.offsetWidth;
@@ -1283,6 +1368,7 @@ function showView(name, dir) {
   document.body.classList.toggle('v-chat', name === 'chat');
   updateTitle(); renderSide(); placeLine();
   refreshers[name]?.();
+  if (name === 'settings' && !spPage) spRefresh();
 }
 const topBtns = () => document.querySelectorAll('#topnav .tn');
 function placeTop() {
@@ -3509,7 +3595,7 @@ $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#
 
   function swipeScreen(dir) {
     const v = activeView();
-    if (v === 'settings') { if (dir === 'prev') showView(lastMain, 'prev'); return; }
+    if (v === 'settings') { if (dir === 'prev') { if (spPage) spHub(); else showView(lastMain, 'prev'); } return; }
     if (v === 'tasks' && dir === 'prev' && $('#tasks').classList.contains('open')) { closeTaskDetail(); return; }   // task detail back to the list
     const i = DOCK.indexOf(v), j = i + (dir === 'prev' ? -1 : 1);
     if (i < 0 || j < 0 || j >= DOCK.length) return;   // no wrap-around
@@ -3576,6 +3662,7 @@ function fitViewport() {
   root.setProperty('--vvh', Math.round(vv.height) + 'px'); root.setProperty('--vvt', top + 'px'); root.setProperty('--kb', kb + 'px');
   const was = KB.open; KB.open = open;
   body.classList.toggle('kb', open);
+  if (open !== was) { try { placeLine(); } catch (_) {} }
   if (open !== was && activeView() === 'chat' && KB.near) jumpEnd($('#log'));                         // keep the end in view only if you were already there
   if (open && typable(document.activeElement) && !document.activeElement.closest('#composerwrap')) document.activeElement.scrollIntoView({ block: 'nearest' });
 }
@@ -3981,7 +4068,7 @@ $('#memforget').addEventListener('click', async () => {
   try { const r = await api('/api/memory/forget-all', { method: 'POST', body: { confirm: 'forget everything' } }); toast(`Forgot ${plural(r.deleted, 'memory').replace('memorys', 'memories')}`); MEM.pending = []; await memRefresh(); }
   catch (e) { toast(e.message); }
 });
-function openMemorySettings() { showView('settings'); setTimeout(() => $('#memset').scrollIntoView({ block: 'start' }), 60); }
+function openMemorySettings() { showView('settings'); spOpen('memory'); }
 
 /* ---------- chips under replies ---------- */
 function memNote(replyId, headers) {
