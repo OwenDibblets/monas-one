@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import OrderedDict
 
 from .eta import prompt_tokens_estimate
@@ -27,13 +28,34 @@ SUMMARY_PROMPT = (
 )
 
 
-def window_for(device: dict, upstream_model: str, name: str, default: int) -> "tuple[int, bool]":
-    """(tokens, known). The computer's own number if it reported one, else the default the person set."""
+_OVERFLOW = re.compile(r"(?:maximum context length|context (?:length|size|window)|n_ctx|max_model_len|max_seq_len)[^0-9]{0,40}(\d{3,7})", re.I)
+_OVER_WORDS = re.compile(r"context|too long|too many tokens|exceed", re.I)
+
+
+def parse_overflow(text: str) -> "int | None":
+    """A server that refuses a prompt as too long usually says its window in the message. Returns it, or None."""
+    t = text or ""
+    if not _OVER_WORDS.search(t):
+        return None
+    m = _OVERFLOW.search(t)
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n if 512 <= n <= 64_000_000 else None
+
+
+def window_for(device: dict, upstream_model: str, name: str, default: int, learned: "dict | None" = None) -> "tuple[int, bool]":
+    """(tokens, known). What the computer reports; else what an earlier "too long" refusal taught us; else the default."""
     cm = (device or {}).get("ctx") or {}
     for key in (upstream_model, name):
         v = cm.get(key) if key else None
         if isinstance(v, int) and not isinstance(v, bool) and v >= 512:
             return v, True
+    if learned:
+        for key in (upstream_model, name):
+            v = learned.get(f"{(device or {}).get('id', '')}|{key}") if key else None
+            if isinstance(v, int) and v >= 512:
+                return v, True
     return default, False
 
 

@@ -195,6 +195,7 @@ def test_without_a_token_only_the_window_on_the_hub_computer_may_use_memory(tmp_
 def test_recalled_facts_are_one_system_message_at_the_front_with_headers(tmp_path):
     c, app, fake = make(tmp_path)
     link(c)
+    c.put("/api/memory/settings", json={"recall_mode": "relevant"})
     p = add(c, "Is called Owen and lives in St. Louis", pinned=True)
     t = add(c, "Prefers oolong tea in the evening", kind="preference")
     add(c, "Collects vintage watches")
@@ -218,6 +219,7 @@ def test_recalled_facts_are_one_system_message_at_the_front_with_headers(tmp_pat
 def test_no_match_and_failure_headers_and_exclusion(tmp_path, monkeypatch):
     c, app, fake = make(tmp_path)
     link(c)
+    c.put("/api/memory/settings", json={"recall_mode": "relevant"})
     assert ask(c).headers["x-monas-memory"] == "none"
     t = add(c, "Prefers oolong tea in the evening")
     r = ask(c, "quantum chromodynamics")
@@ -712,3 +714,54 @@ def test_lm_studio_context_sizes_are_read_from_its_native_list():
     from monas.devices import _ctx_native
     data = {"data": [{"id": "a", "loaded_context_length": 8192, "max_context_length": 131072}, {"id": "b", "max_context_length": 40960}, {"id": "c"}]}
     assert _ctx_native(data) == {"a": 8192, "b": 40960}
+
+
+def test_everything_mode_sends_all_facts_that_fit_and_relevant_mode_only_the_matches(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        for i in range(30):
+            add(c, f"Unrelated fact number {i} about topic{i}, " + "filler words here " * 6)
+        add(c, "Prefers oolong tea in the evening")
+        r = ask(c, "which tea tonight?")
+        assert r.headers["x-monas-memory"] == "used" and int(r.headers["x-monas-memory-count"]) == 31   # default: everything that fits
+        sent = fake.chats()[-1][1]["messages"][0]["content"]
+        assert "oolong" in sent and "topic7" in sent
+        c.put("/api/memory/settings", json={"recall_mode": "relevant"})
+        r2 = ask(c, "which tea tonight?")
+        assert int(r2.headers["x-monas-memory-count"]) == 1
+        c.put("/api/memory/settings", json={"recall_mode": "all", "recall_tokens": 500})
+        r3 = ask(c, "which tea tonight?")
+        n3 = int(r3.headers["x-monas-memory-count"])
+        assert 1 < n3 < 31                                                # a small budget keeps the relevant one and drops the rest
+        assert "oolong" in fake.chats()[-1][1]["messages"][0]["content"]
+
+
+def test_a_too_long_refusal_teaches_the_hub_the_models_window():
+    from monas import ctxwin
+    assert ctxwin.parse_overflow("This model's maximum context length is 8192 tokens. However, you requested 9000") == 8192
+    assert ctxwin.parse_overflow("the request exceeds the available context size (n_ctx = 4096)") == 4096
+    assert ctxwin.parse_overflow("HTTP 500: model crashed") is None
+    assert ctxwin.window_for({"id": "d1"}, "m", "x", 32768, {"d1|m": 6000}) == (6000, True)
+
+
+def test_servers_that_name_the_window_differently_are_all_understood():
+    from monas.devices import _ctx_native
+    data = {"data": [{"id": "a", "meta": {"n_ctx_train": 40960}}, {"id": "b", "max_model_len": 16384}, {"id": "c", "context_length": "8192"},
+                     {"id": "d", "context_window": 128000}, {"id": "e"}]}
+    assert _ctx_native(data) == {"a": 40960, "b": 16384, "c": 8192, "d": 128000}
+
+
+def test_device_list_carries_the_context_windows_the_computer_reports(tmp_path):
+    def handler(request):
+        if request.url.path.endswith("/api/v0/models"):
+            return httpx.Response(200, json={"data": [{"id": "qwen", "type": "llm", "state": "loaded", "loaded_context_length": 12288, "max_context_length": 131072}]})
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "qwen"}]})
+        return httpx.Response(404)
+    app = create_app(data_dir=tmp_path / "home", device_transport=httpx.MockTransport(handler))
+    c = TestClient(app, **LOCAL)
+    with c:
+        c.post("/api/devices", json={"name": "pc", "url": "http://pc.ts:1234", "kind": "lmstudio"})
+        devs = c.get("/api/devices").json()["devices"]
+        assert devs[0].get("ctx") == {"qwen": 12288}

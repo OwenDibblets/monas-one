@@ -20,6 +20,7 @@ HEADER = ("What you know about the user (from their saved memory; may be out of 
           "Only state things about the user that appear in these lines or in this chat. If asked whether you have a note "
           "or memory about something and it is not listed here, say you do not. Never invent a memory, note or file:")
 DEFAULT_K, MAX_K = 8, 20
+EVERYTHING_CAP = 400
 BUDGET = 1500                    # characters of fact text per request
 K1, B = 1.5, 0.75
 _STOP = set("""a an the and or but if of to in on at by for with from as is are was were be been being am do does did
@@ -148,10 +149,11 @@ def format_block(items: list[dict], chat_hits: "list[dict] | None" = None) -> st
 
 def recall(facts: list[dict], messages: list, k: int = DEFAULT_K, budget: int = BUDGET,
            exclude: "set[str] | None" = None, now: "float | None" = None,
-           cosine: "dict[str, float] | None" = None) -> Recall:
+           cosine: "dict[str, float] | None" = None, everything: bool = False) -> Recall:
     """Choose facts for this request. `facts` are the live ones. Pure and deterministic."""
     now = time.time() if now is None else now
-    k = max(1, min(int(k), MAX_K))
+    cap = EVERYTHING_CAP if everything else MAX_K
+    k = cap if everything else max(1, min(int(k), MAX_K))
     exclude = exclude or set()
     facts = [f for f in facts if f["id"] not in exclude]
     chosen: list[dict] = []
@@ -159,7 +161,7 @@ def recall(facts: list[dict], messages: list, k: int = DEFAULT_K, budget: int = 
 
     def take(f: dict) -> bool:
         nonlocal used
-        if len(chosen) >= MAX_K or used + len(f["text"]) > budget:
+        if len(chosen) >= cap or used + len(f["text"]) > budget:
             return False
         chosen.append(f)
         used += len(f["text"])
@@ -192,13 +194,25 @@ def recall(facts: list[dict], messages: list, k: int = DEFAULT_K, budget: int = 
             extra.append((s, f))
         extra_facts = []
         for s, f in extra:
-            if used + len(f["text"]) <= budget and len(chosen) + len(extra_facts) < MAX_K:
+            if used + len(f["text"]) <= budget and len(chosen) + len(extra_facts) < cap:
                 extra_facts.append(f)
                 used += len(f["text"])
                 scores[f["id"]] = round(s, 4)
         # stable order: the same selection always gives the same text
         extra_facts.sort(key=lambda f: (f["created"], f["id"]))
         chosen.extend(extra_facts)
+    if everything:
+        # "give it everything": after the relevant facts, add the rest, newest first, while the budget lasts
+        have = {f["id"] for f in chosen}
+        rest = sorted((f for f in facts if f["id"] not in have and not f.get("pinned")), key=lambda f: (-f.get("updated", f["created"]), f["id"]))
+        added = []
+        for f in rest:
+            if used + len(f["text"]) <= budget and len(chosen) + len(added) < cap:
+                added.append(f)
+                used += len(f["text"])
+                scores.setdefault(f["id"], 0.0)
+        tail = sorted([f for f in chosen if not f.get("pinned")] + added, key=lambda f: (f["created"], f["id"]))
+        chosen = [f for f in chosen if f.get("pinned")] + tail
     for f in pinned:
         scores.setdefault(f["id"], None)
     res = Recall(items=chosen, scores=scores)
