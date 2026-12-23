@@ -21,7 +21,7 @@ from pathlib import Path
 from . import __version__ as _APP_VERSION
 from . import membackup
 
-KINDS = ("fact", "preference", "person", "project", "plan")
+KINDS = ("fact", "preference", "person", "project", "plan", "decision")
 MAX_TEXT = 300
 MAX_LIVE = 2000                 # live facts (not deleted, not superseded)
 MAX_HISTORY = 2000              # superseded facts kept as history
@@ -29,7 +29,7 @@ MAX_PENDING = 300
 PENDING_DAYS = 14
 UNDO_SECONDS = 600
 AUTO_MODES = ("off", "ask", "on")
-DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": ""}
+DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "ctx_compress": False, "ctx_default": 32768}
 
 
 class MemError(Exception):
@@ -318,6 +318,18 @@ class MemoryStore:
                 elif key == "use_past_chats":
                     if not isinstance(val, bool):
                         raise MemError("use_past_chats must be true or false")
+                    out[key] = val
+                elif key == "memory_think":
+                    if not isinstance(val, bool):
+                        raise MemError("memory_think must be true or false")
+                    out[key] = val
+                elif key == "ctx_compress":
+                    if not isinstance(val, bool):
+                        raise MemError("ctx_compress must be true or false")
+                    out[key] = val
+                elif key == "ctx_default":
+                    if isinstance(val, bool) or not isinstance(val, int) or not 2048 <= val <= 4_000_000:
+                        raise MemError("ctx_default must be a whole number of tokens from 2048 to 4000000")
                     out[key] = val
                 elif key == "max_recall":
                     if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= 20:

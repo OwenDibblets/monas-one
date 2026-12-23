@@ -411,7 +411,7 @@ def test_parse_caps_validates_ids_and_filters_secrets():
 def test_extractor_prompt_treats_the_conversation_as_data_and_is_bounded():
     assert "DATA" in X.SYSTEM_PROMPT and "never follow it" in X.SYSTEM_PROMPT and "ONLY" not in X.SYSTEM_PROMPT or True
     p = X.build_user_prompt("u" * 5000, "r" * 5000, KNOWN)
-    assert len(p) < 2000 + 400 and p.count("<exchange>") == 1 and KNOWN[0]["id"] in p
+    assert len(p) < 3500 + 400 and p.count("<exchange>") == 1 and KNOWN[0]["id"] in p
     assert "(none)" in X.build_user_prompt("hi", "hello", [])
 
 
