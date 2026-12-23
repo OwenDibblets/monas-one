@@ -32,6 +32,7 @@ from .blobs import MAX_BLOB, BlobError
 from .chatstore import MAX_BODY, ChatError, ChatStore, norm_channel, sse_stream
 from .devices import DeviceRegistry, normalize_url
 from . import extract as mx
+from . import ctxwin
 from . import eta as etamod
 from . import membackup
 from . import memstore
@@ -264,6 +265,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     embedder = Embedder(store, find_device, devices.auth_headers, device_transport)
     app.state.store, app.state.embedder = store, embedder
     eta = etamod.EtaModel(data_dir / "eta.json")          # how long replies usually take on each computer/model (numbers only)
+    summaries = ctxwin.SummaryCache()                         # folded-chat summaries, in memory only
     app.state.eta = eta
 
     # Which saved facts went into which reply, kept on the hub so every device (and a cleared browser) can show the
@@ -289,6 +291,36 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             tmp.replace(used_path)
         except OSError:
             pass
+
+    async def fold_context(messages: list, backend, win: int):
+        """Fold the oldest part of a long chat into a short summary made by the same model. Returns (messages, info) or None."""
+        pl = ctxwin.plan(messages, win)
+        if not pl:
+            return None
+        head, folded, kept = pl
+        rest = messages[len(head):]
+        cut = len(folded)
+        hit_ = summaries.find(rest)
+        if hit_:
+            n, text = hit_
+            cand = ctxwin.apply(head, text, rest[n:])
+            if etamod.prompt_tokens_estimate(cand) <= win * ctxwin.TRIGGER:
+                return cand, {"n": n, "id": ctxwin._hash(rest[:n]), "reused": True}
+        req = ctxwin.summary_request(rest[hit_[0]:cut], hit_[1]) if hit_ and hit_[0] <= cut else ctxwin.summary_request(rest[:cut])
+        comp = await asyncio.wait_for(backend.complete(req), timeout=180)
+        text = (comp.content or "").strip()
+        if not text:
+            return None
+        summaries.put(rest, cut, text)
+        return ctxwin.apply(head, text, kept), {"n": cut, "id": ctxwin._hash(rest[:cut]), "reused": False}
+
+    @app.get("/api/ctx/summary/{sid}")
+    async def ctx_summary(sid: str, request: Request):
+        _privileged(request)
+        for h, (n, text) in summaries.items.items():
+            if h == sid:
+                return {"id": sid, "messages": n, "summary": text}
+        raise HTTPException(404, "That summary is no longer kept. It is made again when the chat gets long.")
 
     async def prepare_memory(messages: list, hit: "dict | None", exclude: "set | None" = None,
                              current: "str | None" = None) -> tuple:
@@ -342,7 +374,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return None
         if hit["device"].get("cloud"):
             return None
-        req = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 700}
+        think = store.settings.get("memory_think", True)
+        req = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2400 if think else 700, "enable_thinking": bool(think)}
         use_auto(req, hit)
         comp = await upstream_for(hit).complete(req)
         return _resolve(comp, None)[1]
@@ -1575,6 +1608,18 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         backend = None if synthetic is not None else upstream_for(hit)
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
+        if synthetic is None and isinstance(request.get("messages"), list):
+            try:
+                win, known = ctxwin.window_for(hit["device"], hit.get("upstream_model") or "", model, store.settings.get("ctx_default", 32768))
+                cst = ctxwin.status(request["messages"], win, known)
+                if store.settings.get("ctx_compress") and not request.get("tools") and backend is not None and cst["used"] > win * ctxwin.TRIGGER:
+                    done = await fold_context(request["messages"], backend, win)
+                    if done:
+                        request["messages"], info = done
+                        cst = {**ctxwin.status(request["messages"], win, known), "folded": {**info, "before": cst["used"]}}
+                resp_headers["X-Monas-Ctx"] = json.dumps(cst, separators=(",", ":"))
+            except Exception as exc:
+                logs.add("error", f"context check failed: {exc.__class__.__name__}")
         tools = request.get("tools") or None
         http.state.tools = len(tools or [])
         stream = bool(request.get("stream"))

@@ -894,6 +894,15 @@
   .memchip button { font: 700 12px var(--sans); border: 1px solid var(--text); background: none; color: var(--text); padding: 6px 12px; min-height: 36px; cursor: pointer; }
   .memchip button.keep { background: var(--text); color: var(--bg); }
   .memchip.undo { border-style: dashed; color: var(--text); }
+  #cxmeter { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); cursor: pointer; font: 400 11px/1.4 var(--mono); letter-spacing: .08em; color: var(--muted); -webkit-tap-highlight-color: transparent; }
+  #cxmeter[hidden], #cxdetail[hidden] { display: none; }
+  #cxmeter .cxbar { flex: 1; height: 3px; background: var(--line, #2a2a2a); border-radius: 2px; overflow: hidden; }
+  #cxmeter .cxbar i { display: block; height: 100%; width: 0; background: var(--muted); transition: width .5s cubic-bezier(0, 0, .2, 1), background .3s; }
+  #cxmeter[data-lvl="warn"] .cxbar i { background: #c9a227; } #cxmeter[data-lvl="danger"] .cxbar i { background: #c0504d; }
+  #cxmeter[data-lvl="warn"] .cxt { color: #c9a227; } #cxmeter[data-lvl="danger"] .cxt { color: #c0504d; }
+  #cxdetail, .cxsum { font: 400 12px/1.5 var(--sans); color: var(--muted); padding: var(--s2) var(--s3); border: 1px solid var(--line, #2a2a2a); border-radius: 8px; margin: 0 0 var(--s2); white-space: pre-wrap; }
+  .cxfold { display: inline-flex; font: 400 11px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: none; border: 0; padding: 0 0 var(--s2); cursor: pointer; text-align: left; }
+  @media (prefers-reduced-motion: reduce) { #cxmeter .cxbar i { transition: none; } }
   .eta { font: 400 11px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: var(--s1); }
   .memlist { display: flex; flex-direction: column; margin: var(--s3) 0; }
   .memlist .row { display: flex; gap: var(--s2); align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: var(--s3) 0; }
@@ -948,6 +957,8 @@
     <div id="log"><div class="col" id="thread"></div></div>
     <div id="composerwrap"><div class="col">
       <div id="plusmenu" role="menu" aria-label="More" hidden></div>
+      <div id="cxmeter" hidden role="button" tabindex="0" aria-label="Context window"><span class="cxbar"><i></i></span><span class="cxt"></span></div>
+      <div id="cxdetail" hidden></div>
       <div class="composer">
         <div id="thumbs" aria-label="Attached images"></div>
         <textarea id="input" name="monas-compose" rows="1" placeholder="Write to monas" aria-label="Write to monas" enterkeyhint="send" inputmode="text" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" data-form-type="other" data-lpignore="true" data-1p-ignore></textarea>
@@ -1107,6 +1118,7 @@
       <div class="mem-grid" style="margin-top:var(--s3)">
         <label>Memory model<select id="memmodel" class="field"></select></label>
         <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="mempast"> Use past chats</label>
+        <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="memthink"> Think before saving</label>
       </div>
       <p class="help">The memory model reads each finished exchange on one of your own computers and picks out lasting facts about you. Pick a small, quick local model. “Use past chats” also lets a reply draw on a few short lines from your other chats.</p>
 
@@ -1135,6 +1147,12 @@
       <div class="row" style="flex-wrap:wrap"><button class="btn small" id="membknow" type="button">Back up now</button><button class="btn small bad" id="membkall" type="button">Delete all backups</button></div>
     </div></div>
     <!-- MEMORY SETTINGS END -->
+    <div class="set" id="cxset"><h3>Context</h3><div>
+      <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxcomp"> Compress long chats</label>
+      <p class="help">When a chat fills most of the model's context window, the oldest messages are folded into a short summary made by the same model, so it keeps going without forgetting the point. Your saved chat is never changed, and a marker shows where it happened. Off by default.</p>
+      <div class="mem-grid" style="margin-top:var(--s3)"><label>Window to assume when a model doesn't report one<select id="cxdef" class="field"></select></label></div>
+      <p class="help">LM Studio reports each model's real window, which is used when available. The bar above the message box turns amber at 75% and red at 90%.</p></div></div>
+
     <div class="set"><h3>Speed</h3><div>
       <div class="strip" id="speedcards"></div>
       <div class="spark"><div class="muted" style="font-size:13px;margin-bottom:var(--s2)">Recent requests, tokens per second</div><svg id="spark" width="100%" height="70" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div></div></div>
@@ -1318,6 +1336,7 @@ const SP = [
   { g: 1, id: 'memory', label: 'Memory', icon: 'brain', sets: ['Memory'], val: () => (typeof MEM !== 'undefined' && MEM.stats && MEM.stats.live) ? String(MEM.stats.live) : '' },
   { g: 1, id: 'notifications', label: 'Notifications', icon: 'bell', sets: ['Notifications'] },
   { g: 1, id: 'import', label: 'Screenshot import', icon: 'image', sets: ['Screenshot import'] },
+  { g: 1, id: 'context', label: 'Context', icon: 'gauge', sets: ['Context'], val: () => (typeof CX !== 'undefined' && CX.settings) ? (CX.settings.ctx_compress ? 'Compressing' : 'Meter') : '' },
   { g: 2, id: 'speed', label: 'Speed', icon: 'gauge', sets: ['Speed'], card: true },
   { g: 2, id: 'updates', label: 'Updates', icon: 'down', sets: ['Updates'], card: true, val: () => (typeof status !== 'undefined' && status && status.version) ? 'v' + status.version : '' },
   { g: 2, id: 'activity', label: 'Activity', icon: 'list', sets: ['Activity'] },
@@ -1351,6 +1370,7 @@ function spOpen(id) {
   const st = $('#settings'); st.classList.add('sp-page'); st.classList.toggle('sp-single', pg.sets.length === 1);
   document.querySelectorAll('#settings .set').forEach(e => e.classList.remove('sp-on')); spSets(pg).forEach(e => e.classList.add('sp-on'));
   $('#sptitle').textContent = pg.label; $('#sphead').hidden = false; st.scrollTop = 0;
+  if (id === 'context') cxLoadSettings();
 }
 function spHub() {
   spPage = ''; const st = $('#settings'); st.classList.remove('sp-page', 'sp-single');
@@ -1901,6 +1921,59 @@ function paint(wrap, body, m) {
   paintImages(wrap, body, m);
 }
 /* ---- "working" feedback: a calm line while the model has not said anything yet. It never touches the scroll position, and only the one small line animates. ---- */
+/* ---- context meter: how full the model's window is, and a marker where a long chat was folded into a summary ---- */
+const CX = { settings: null };
+const fmtK = (n) => n >= 1024 ? (n / 1024).toFixed(n >= 10240 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(Math.round(n));
+function cxLatest() { const t = thread(); for (let i = t.length - 1; i >= 0; i--) if (t[i]._cx) return t[i]._cx; return null; }
+function cxPaint() {
+  const m = $('#cxmeter'); if (!m) return;
+  const st = cxLatest();
+  if (!st || !st.max) { m.hidden = true; $('#cxdetail').hidden = true; return; }
+  const used = st.real || st.used, ratio = used / st.max;
+  m.hidden = false; m.dataset.lvl = ratio >= 0.9 ? 'danger' : ratio >= 0.75 ? 'warn' : 'ok';
+  m.querySelector('i').style.width = Math.min(100, Math.round(ratio * 100)) + '%';
+  m.querySelector('.cxt').textContent = `${fmtK(used)} / ${fmtK(st.max)}${st.known ? '' : ' ?'}`;
+  if (!$('#cxdetail').hidden) cxDetail();
+}
+function cxDetail() {
+  const st = cxLatest(), d = $('#cxdetail'); if (!st) return;
+  const used = st.real || st.used, pct = Math.round(used / st.max * 100);
+  d.textContent = `About ${fmtK(used)} of ${fmtK(st.max)} tokens used (${pct}%). ` + (st.real ? 'Counted by the model.' : 'An estimate until the reply finishes.') +
+    (st.known ? '' : ' This model did not report its window, so the one in Settings → Context is assumed.') +
+    (st.folded ? ` Earlier messages were folded into a summary to make room (${fmtK(st.folded.before)} → ${fmtK(st.used)}).` : (pct >= 75 ? ' Getting full: start a new chat, or turn on Compress long chats in Settings → Context.' : ''));
+}
+$('#cxmeter')?.addEventListener('click', () => { const d = $('#cxdetail'); d.hidden = !d.hidden; if (!d.hidden) cxDetail(); });
+$('#cxmeter')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); } });
+function cxFromHeaders(reply, headers) {
+  try {
+    const h = headers.get('X-Monas-Ctx'); if (!h) return;
+    reply._cx = JSON.parse(h); cxPaint();
+    if (reply._cx.folded) cxMark(reply);
+  } catch (_) {}
+}
+function cxMark(reply) {
+  const wrap = document.querySelector(`#thread > .msg[data-id="${reply.id}"]`), f = reply._cx.folded; if (!wrap || wrap.querySelector(':scope > .cxfold')) return;
+  const b = el('button', { class: 'cxfold', type: 'button' }, `Compressed ${f.n} earlier messages · ${fmtK(f.before)} → ${fmtK(reply._cx.used)}`);
+  let box = null;
+  b.addEventListener('click', async () => {
+    if (box) { box.remove(); box = null; return; }
+    box = el('div', { class: 'cxsum' }, 'Loading…'); b.after(box);
+    try { box.textContent = (await api(`/api/ctx/summary/${f.id}`)).summary; } catch (e) { box.textContent = e.message; }
+  });
+  wrap.insertBefore(b, wrap.querySelector(':scope > .body'));
+}
+function cxDone(reply) { if (reply._cx && reply.timings && reply.timings.prompt_tokens > 0) { reply._cx.real = reply.timings.prompt_tokens + (reply.timings.completion_tokens || 0); cxPaint(); } }
+async function cxLoadSettings() {
+  try { CX.settings = await api('/api/memory/settings'); } catch (_) { return; }
+  const sel = $('#cxdef'); if (!sel._built) { sel._built = true; sel.replaceChildren(...[4096, 8192, 16384, 32768, 65536, 131072, 262144].map(n => el('option', { value: String(n) }, fmtK(n) + ' tokens'))); }
+  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress;
+  if (typeof spRefresh === 'function') spRefresh();
+}
+async function cxSave(body) { try { CX.settings = await api('/api/memory/settings', { method: 'PUT', body }); } catch (e) { toast(e.message); } cxLoadSettings(); }
+$('#cxcomp')?.addEventListener('change', (e) => cxSave({ ctx_compress: e.target.checked }));
+$('#cxdef')?.addEventListener('change', (e) => cxSave({ ctx_default: parseInt(e.target.value, 10) }));
+setTimeout(cxLoadSettings, 2500);
+
 /* ---- time left: the hub's guess from past replies (reading the prompt, usual length, usual speed), refined by the speed this reply really has ---- */
 function etaSecs(r) {
   const e = r._eta; if (!e) return null;
@@ -2111,6 +2184,7 @@ function renderThread(arrive = 0, keepPos = false) {
     [...box.children].slice(-arrive).forEach(n => n.classList.add('arrive'));
   }
   if (!keepPos) { box.style.paddingBottom = ''; jumpEnd(log); }   // opening a chat starts at its end; sending scrolls on its own (see send)
+  if (typeof cxPaint === 'function') cxPaint();
 }
 /* Safari says only "Load failed" / "Failed to fetch" when a connection drops */
 const netError = (e) => e && (e.name === 'TypeError' || /load failed|failed to fetch|network ?error|network connection/i.test(e.message || '')) ? 'The connection to the hub dropped. Check your network and send again.' : (e && e.message) || 'Something went wrong';
@@ -2188,6 +2262,7 @@ async function send() {
     const r = await fetch('/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload), signal: ctl.signal });
     answered = true;
     if (typeof memNote === 'function') memNote(reply.id, r.headers);   // which memories this reply used (memory block)
+    cxFromHeaders(reply, r.headers);
     try { const h = r.headers.get('X-Monas-Eta'); if (h) { const e = JSON.parse(h); if (e && e.tps > 0 && e.tok > 0) reply._eta = { ...e, t0: tReq, first: null }; etaLive.add(reply); } } catch (_) {}   // the hub's guess from past replies
     if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw Object.assign(new Error(m), { httpStatus: r.status }); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
@@ -2205,7 +2280,7 @@ async function send() {
         const p = line.slice(5).trim(); if (p === '[DONE]') continue;
         try {
           const j = JSON.parse(p);
-          if (j.timings) reply.timings = j.timings;
+          if (j.timings) reply.timings = j.timings; cxDone(reply);
           if (j.monas_error) { reply.error = j.monas_error.message; if (j.monas_error.type === 'no_vision') { noVision.add(modelKey); renderChips(); } }
           const d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
           if (d.reasoning_content) reply.reasoning += d.reasoning_content;
@@ -3967,7 +4042,7 @@ function memEvent(j) {
 }
 
 /* ---------- settings panel ---------- */
-const kindName = { fact: 'fact', preference: 'preference', person: 'person', project: 'project', plan: 'plan' };
+const kindName = { fact: 'fact', preference: 'preference', person: 'person', project: 'project', plan: 'plan', decision: 'decision' };
 function memPaintAll() { if (MEM.ok !== true) return; memPaintHead(); memPaintMode(); memPaintPending(); memPaintMine(); memPaintList(); }
 function memPaintHead() {
   const s = MEM.stats || {};
@@ -3987,6 +4062,7 @@ function memPaintMode() {
     sel.value = se.memory_model || '';
   }
   $('#mempast').checked = se.use_past_chats !== false;
+  $('#memthink').checked = se.memory_think !== false;
 }
 async function memSaveSettings(body) {
   try { MEM.settings = await api('/api/memory/settings', { method: 'PUT', body }); memPaintMode(); }
@@ -3995,6 +4071,7 @@ async function memSaveSettings(body) {
 document.querySelectorAll('.memseg button').forEach(b => b.addEventListener('click', () => memSaveSettings({ auto_save: b.dataset.mode })));
 $('#memmodel').addEventListener('change', (e) => memSaveSettings({ memory_model: e.target.value }));
 $('#mempast').addEventListener('change', (e) => memSaveSettings({ use_past_chats: e.target.checked }));
+$('#memthink').addEventListener('change', (e) => memSaveSettings({ memory_think: e.target.checked }));
 
 function pendRow(p) {
   const text = p.op === 'forget' ? `Forget: ${p.text || '(already gone)'}` : p.text;

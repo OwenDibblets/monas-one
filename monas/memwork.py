@@ -16,7 +16,7 @@ from .recall import recall
 
 PER_CHANNEL = 5
 BUSY_WAIT_SECONDS = 60.0
-CALL_TIMEOUT = 120.0
+CALL_TIMEOUT = 240.0
 
 
 class MemoryWorker:

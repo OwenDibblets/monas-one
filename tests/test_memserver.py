@@ -618,3 +618,97 @@ def test_old_pictures_do_not_block_a_text_only_model(tmp_path):
     assert has_images({"messages": hist})                         # the originals are untouched
     new = hist[:2] + [{"role": "user", "content": [{"type": "text", "text": "and this?"}, pic]}]
     assert last_turn_has_images({"messages": new})                # a new picture is never stripped
+
+
+def long_chat(n=10, size=420):
+    msgs = []
+    for i in range(n):
+        msgs.append({"role": "user", "content": f"question {i} " + "word " * size})
+        msgs.append({"role": "assistant", "content": f"answer {i} " + "word " * size})
+    msgs.append({"role": "user", "content": "and the final question"})
+    return msgs
+
+
+def test_every_reply_reports_how_full_the_context_is_and_nothing_is_folded_by_default(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        c.put("/api/memory/settings", json={"ctx_default": 2048})
+        r = c.post("/v1/chat/completions", json={"model": "local", "messages": long_chat(3)})
+        st = json.loads(r.headers["X-Monas-Ctx"])
+        assert st["max"] == 2048 and st["known"] is False and st["used"] > 1000 and "folded" not in st
+        assert not any(b["messages"][0].get("content", "").startswith("Summarise") for _, b in fake.calls)
+        assert len(fake.chats()[-1][1]["messages"]) == 7                 # sent as it was
+
+
+def test_a_long_chat_is_folded_into_a_summary_when_compression_is_on_and_reused_next_time(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        c.put("/api/memory/settings", json={"ctx_default": 2048, "ctx_compress": True})
+        fake.reply = "They discussed words at length."
+        chat = long_chat()
+        r = c.post("/v1/chat/completions", json={"model": "local", "messages": chat})
+        st = json.loads(r.headers["X-Monas-Ctx"])
+        assert st["folded"]["n"] >= 2 and st["folded"]["before"] > st["used"] and not st["folded"]["reused"]
+        sent = fake.chats()[-1][1]["messages"]
+        assert sent[0]["role"] == "system" and "Summary of the earlier part" in sent[0]["content"] and "They discussed words" in sent[0]["content"]
+        assert sent[-1]["content"] == "and the final question" and len(sent) < len(chat)
+        got = c.get(f"/api/ctx/summary/{st['folded']['id']}").json()
+        assert got["summary"] == "They discussed words at length." and got["messages"] == st["folded"]["n"]
+        summaries = lambda: [1 for _, b in fake.calls if b["messages"][0].get("content", "").startswith("Summarise")]
+        assert len(summaries()) == 1
+        chat2 = chat + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "one more"}]
+        r2 = c.post("/v1/chat/completions", json={"model": "local", "messages": chat2})
+        assert json.loads(r2.headers["X-Monas-Ctx"])["folded"]["reused"] is True and len(summaries()) == 1   # no second summary call
+        assert chat[0]["content"].startswith("question 0")                # the stored chat is the caller's: untouched
+    assert c.get("/api/ctx/summary/nope").status_code == 404
+
+
+def test_tool_calling_requests_are_never_folded(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        c.put("/api/memory/settings", json={"ctx_default": 2048, "ctx_compress": True})
+        c.post("/v1/chat/completions", json={"model": "local", "messages": long_chat(), "tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}]})
+        assert len(fake.chats()[-1][1]["messages"]) == 21
+
+
+def test_context_window_comes_from_the_computer_when_it_reports_one():
+    from monas import ctxwin
+    assert ctxwin.window_for({"ctx": {"m": 8192}}, "m", "x", 32768) == (8192, True)
+    assert ctxwin.window_for({"ctx": {}}, "m", "x", 32768) == (32768, False)
+    assert ctxwin.level(800, 1000) == "warn" and ctxwin.level(950, 1000) == "danger" and ctxwin.level(100, 1000) == "ok"
+
+
+def test_extractor_thinks_by_default_and_can_save_decisions(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        c.put("/api/memory/settings", json={"auto_save": "on"})
+        fake.extract = lambda m: '{"add":[{"text":"Chose Postgres over SQLite for the hub","kind":"decision","topic":"hub-db"}],"forget":[]}'
+        thread_reply(c, "ok let's go with Postgres for the hub, not SQLite", "MSG00010")
+        for _ in range(300):
+            if fake.extractions():
+                break
+            time.sleep(0.02)
+        body = fake.extractions()[-1][1]
+        assert body["enable_thinking"] is True and body["max_tokens"] >= 2000
+        for _ in range(300):
+            if any(f["kind"] == "decision" for f in c.get("/api/memory").json().get("memories", [])):
+                break
+            time.sleep(0.02)
+        assert any(f["kind"] == "decision" for f in c.get("/api/memory").json().get("memories", []))
+        c.put("/api/memory/settings", json={"memory_think": False})
+        thread_reply(c, "one more thing, I also chose Redis", "MSG00011")
+        for _ in range(300):
+            if len(fake.extractions()) >= 2:
+                break
+            time.sleep(0.02)
+        assert fake.extractions()[-1][1]["enable_thinking"] is False
+
+
+def test_lm_studio_context_sizes_are_read_from_its_native_list():
+    from monas.devices import _ctx_native
+    data = {"data": [{"id": "a", "loaded_context_length": 8192, "max_context_length": 131072}, {"id": "b", "max_context_length": 40960}, {"id": "c"}]}
+    assert _ctx_native(data) == {"a": 8192, "b": 40960}

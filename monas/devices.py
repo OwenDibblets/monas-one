@@ -114,6 +114,21 @@ def _vision_native(data) -> dict:
             if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("type")}
 
 
+def _ctx_native(data) -> dict:
+    """LM Studio's native list: the window a loaded model runs with, else the most it supports. {model id: tokens}."""
+    rows = data.get("data", []) if isinstance(data, dict) else []
+    out = {}
+    for m in rows:
+        if not (isinstance(m, dict) and isinstance(m.get("id"), str)):
+            continue
+        for k in ("loaded_context_length", "max_context_length"):
+            v = m.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                out[m["id"]] = v
+                break
+    return out
+
+
 def auth_for(url: str, token: str | None, workspace: str | None = None) -> dict:
     """Headers that carry a key. Anthropic's own host wants x-api-key and a version header as well."""
     if not token:
@@ -155,6 +170,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
     models: list[str] = []
     loaded: list[str] | None = None
     vision: dict = {}
+    ctx: dict = {}
     first_error: str | None = None
     answered = False
     for target, style in candidates:
@@ -173,6 +189,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 if found:
                     loaded = _loaded_native(data)
                     vision = _vision_native(data)
+                    ctx = _ctx_native(data)
             else:
                 found = _ids_openai(data)
             answered = True
@@ -191,6 +208,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                             models = more + [m for m in found if m not in more]
                             loaded = _loaded_native(dn)
                             vision = _vision_native(dn)
+                            ctx = _ctx_native(dn)
                             tried.append({"url": f"{origin}/api/v0/models", "status": 200, "note": f"{len(more)} model(s), {len(loaded or [])} loaded"})
                     except Exception:
                         pass
@@ -204,7 +222,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                 first_error = note
     latency = int((time.perf_counter() - started) * 1000)
     if models:
-        return {"ok": True, "state": "online", "models": models, "loaded": loaded, "vision": vision, "latency_ms": latency, "error": None, "tried": tried}
+        return {"ok": True, "state": "online", "models": models, "loaded": loaded, "vision": vision, "ctx": ctx, "latency_ms": latency, "error": None, "tried": tried}
     if answered:
         err = "the server is up but reports zero models. " + (
             LMSTUDIO_HINT if kind != "qengine" else "Load a model in qengine first.")
@@ -339,6 +357,7 @@ class DeviceRegistry:
         out["tried"] = res["tried"]
         out["loaded"] = res.get("loaded")
         out["vision"] = {k: v for k, v in (res.get("vision") or {}).items() if k in res["models"]}
+        out["ctx"] = {k: v for k, v in (res.get("ctx") or {}).items() if k in res["models"]}
         allowed = set(device.get("only") or [])
         if allowed:
             out["models_all"] = list(res["models"])
