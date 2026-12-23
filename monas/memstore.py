@@ -18,6 +18,9 @@ import time
 import unicodedata
 from pathlib import Path
 
+from . import __version__ as _APP_VERSION
+from . import membackup
+
 KINDS = ("fact", "preference", "person", "project", "plan")
 MAX_TEXT = 300
 MAX_LIVE = 2000                 # live facts (not deleted, not superseded)
@@ -271,7 +274,21 @@ class MemoryStore:
         self.settings = self._load_settings()
         self.version = 0                         # counts changes; recall caches key on it
         self.on_change = None                    # callable(what) after a change (never given text)
+        self.backups = membackup.Backups(self, _APP_VERSION, write_atomic, ULID_RE, MAX_TEXT, MAX_LIVE, MAX_HISTORY, MAX_PENDING)
         with self.lock:
+            # Before this version changes anything: keep a copy (once per app version, once per day, and always a raw copy of
+            # a file that had unreadable lines), then remember which version last opened the store.
+            vfile = self.dir / "last_version"
+            try:
+                prev = vfile.read_text().strip() or None
+            except OSError:
+                prev = None
+            self.backups.on_start(prev, self.facts.bad)
+            if prev != _APP_VERSION:
+                try:
+                    write_atomic(vfile, (_APP_VERSION + "\n").encode())
+                except OSError:
+                    pass
             self._expire_pending()
 
     # ---- settings
@@ -330,6 +347,7 @@ class MemoryStore:
     # ---- helpers
     def _changed(self, what: str) -> None:
         self.version += 1
+        self.backups.maybe_daily()
         cb = self.on_change
         if cb:
             try:
@@ -447,6 +465,7 @@ class MemoryStore:
             self._io(self.facts.append, {**r, "text": "", "deleted": True, "updated": time.time(), "pinned": False})
             # Erase the old text from disk now: delete is a privacy action, not just a flag.
             self._scrub()
+            self.backups.scrub(fid)                  # and out of every backup too
             self._changed("facts")
             return True
 
@@ -456,15 +475,24 @@ class MemoryStore:
         except OSError:
             pass
 
-    def forget_all(self) -> int:
+    def forget_all(self, delete_backups: bool = False) -> int:
+        """Erase everything. A safety copy is taken first (and kept 30 days) so a slip can be undone from Settings,
+        unless delete_backups is true, which also removes every backup for good."""
         with self.lock:
             n = len(self.live())
+            if not delete_backups:
+                try:
+                    self.backups.create("safety", force=True)
+                except membackup.BackupError:
+                    raise MemError("Could not make a safety copy first, so nothing was erased", 500, "storage")
             self._io(self.facts.rewrite, {})
             self._io(self.pend.rewrite, {})
             try:
                 (self.dir / "embeddings.json").unlink()
             except OSError:
                 pass
+            if delete_backups:
+                self.backups.delete_all()
             self._changed("facts")
             self._changed("pending")
             return n

@@ -44,6 +44,34 @@ def has_images(request: dict) -> bool:
     return False
 
 
+def last_turn_has_images(request: dict) -> bool:
+    msgs = request.get("messages") or []
+    for m in reversed(msgs):
+        if isinstance(m, dict) and m.get("role") == "user":
+            c = m.get("content")
+            return isinstance(c, list) and any(isinstance(p, dict) and p.get("type") in ("image_url", "image") for p in c)
+    return False
+
+
+def drop_old_images(messages: list) -> list:
+    """Replace every picture in earlier messages with a short note, so a model that cannot read images can still
+    carry on a chat where an earlier model was sent pictures. Text stays as it was."""
+    out = []
+    for m in messages:
+        c = m.get("content") if isinstance(m, dict) else None
+        if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") in ("image_url", "image") for p in c):
+            parts, n = [], 0
+            for p in c:
+                if isinstance(p, dict) and p.get("type") in ("image_url", "image"):
+                    n += 1
+                else:
+                    parts.append(p)
+            note = {"type": "text", "text": "[picture sent earlier, not shown to this model]" if n == 1 else f"[{n} pictures sent earlier, not shown to this model]"}
+            m = {**m, "content": parts + [note]}
+        out.append(m)
+    return out
+
+
 def _vision_refusal(request: dict, status: int, text: str) -> bool:
     return status in (400, 415, 422) and has_images(request) and bool(VISION_WORDS.search(text[:4000]))
 
