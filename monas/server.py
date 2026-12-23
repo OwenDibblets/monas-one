@@ -32,6 +32,8 @@ from .blobs import MAX_BLOB, BlobError
 from .chatstore import MAX_BODY, ChatError, ChatStore, norm_channel, sse_stream
 from .devices import DeviceRegistry, normalize_url
 from . import extract as mx
+from . import eta as etamod
+from . import membackup
 from . import memstore
 from . import recall as rc
 from .chatindex import ChatIndex, past_chat_hits
@@ -39,12 +41,12 @@ from .embed import Embedder
 from .mine import MineJob
 from .memwork import MemoryWorker
 from .hub import (HubConfig, NoRoute, Router, _UNSET, bearer, flag_true, host_allowed, is_direct_loopback,
-                  machine_host_names, needs_auth, split_channel)
+                  machine_host_names, needs_auth, sees_images, split_channel)
 from .push import PushService, install as install_push
 from .parser import StreamSplitter, parse_reply
 from .tasks import PROPOSAL_STATES, TaskError, TaskStore, parse_proposals
 from .updater import Updater
-from .upstream import Completion, NoVision, Upstream
+from .upstream import Completion, NoVision, Upstream, drop_old_images, has_images, last_turn_has_images
 
 UI_DIR = Path(__file__).parent / "ui"
 CHAT_BODY_LIMIT = 24 * 1024 * 1024   # /v1/chat/completions only: room for 4 pictures with their text and history
@@ -261,6 +263,32 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
 
     embedder = Embedder(store, find_device, devices.auth_headers, device_transport)
     app.state.store, app.state.embedder = store, embedder
+    eta = etamod.EtaModel(data_dir / "eta.json")          # how long replies usually take on each computer/model (numbers only)
+    app.state.eta = eta
+
+    # Which saved facts went into which reply, kept on the hub so every device (and a cleared browser) can show the
+    # "Used N memories" chip. Ids only, never fact text. Newest 500 replies.
+    used_path = data_dir / "memused.json"
+    try:
+        memused: dict = json.loads(used_path.read_text()) if used_path.exists() else {}
+        if not isinstance(memused, dict):
+            memused = {}
+    except (OSError, ValueError):
+        memused = {}
+
+    def note_used(reply_id: str, ids: list, chat_n: int) -> None:
+        if not reply_id or not (ids or chat_n) or len(reply_id) > 64:
+            return
+        memused[reply_id] = {"ids": [str(i)[:40] for i in ids[:20]], "chats": int(chat_n)}
+        while len(memused) > 500:
+            memused.pop(next(iter(memused)))
+        try:
+            tmp = used_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(memused))
+            os.chmod(tmp, 0o600)
+            tmp.replace(used_path)
+        except OSError:
+            pass
 
     async def prepare_memory(messages: list, hit: "dict | None", exclude: "set | None" = None,
                              current: "str | None" = None) -> tuple:
@@ -1350,6 +1378,59 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         _privileged(request)
         return store.seed_import()
 
+    @app.get("/api/memory/used")
+    async def mem_used(request: Request, ids: str = ""):
+        """Which memories each of these replies was given: {reply id: {ids, chats}}. Ids only."""
+        _privileged(request)
+        want = [i for i in ids.split(",") if i][:100]
+        return {"used": {i: memused[i] for i in want if i in memused}}
+
+    # ---- automatic backups of memory (monas/membackup.py) ----
+    def _backup_error(exc: "membackup.BackupError") -> JSONResponse:
+        return _err(exc.status, exc.message, exc.code)
+
+    @app.get("/api/memory/backups")
+    async def mem_backups(request: Request):
+        _privileged(request)
+        return {"backups": store.backups.list(), "recoverable": store.backups.recoverable(), "error": store.backups.last_error}
+
+    @app.post("/api/memory/backups")
+    async def mem_backup_now(request: Request):
+        _privileged(request)
+        try:
+            made = store.backups.create("manual", force=True)
+        except membackup.BackupError as exc:
+            return _backup_error(exc)
+        return {"backup": made, "empty": made is None}
+
+    @app.post("/api/memory/backups/{bid}/restore")
+    async def mem_backup_restore(request: Request, bid: str):
+        _privileged(request)
+        b = await json_body(request)
+        if b.get("confirm") != "restore":
+            raise memstore.MemError("Send {\"confirm\": \"restore\"} to replace the current memory with this backup")
+        try:
+            return {"ok": True, **store.backups.restore(bid)}
+        except membackup.BackupError as exc:
+            return _backup_error(exc)
+
+    @app.delete("/api/memory/backups/{bid}")
+    async def mem_backup_delete(request: Request, bid: str):
+        _privileged(request)
+        try:
+            store.backups.delete(bid)
+        except membackup.BackupError as exc:
+            return _backup_error(exc)
+        return {"ok": True}
+
+    @app.post("/api/memory/backups/delete-all")
+    async def mem_backups_delete_all(request: Request):
+        _privileged(request)
+        b = await json_body(request)
+        if b.get("confirm") != "delete backups":
+            raise memstore.MemError("Send {\"confirm\": \"delete backups\"} to remove every backup")
+        return {"ok": True, "deleted": store.backups.delete_all()}
+
     @app.get("/api/memory/stats")
     async def mem_stats(request: Request):
         _privileged(request)
@@ -1371,7 +1452,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         b = await json_body(request)
         if b.get("confirm") != "forget everything":
             raise memstore.MemError("Send {\"confirm\": \"forget everything\"} to erase all memory")
-        return {"ok": True, "deleted": store.forget_all()}
+        return {"ok": True, "deleted": store.forget_all(delete_backups=b.get("delete_backups") is True)}
 
     @app.get("/api/memory/export")
     async def mem_export(request: Request):
@@ -1486,6 +1567,11 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 request["messages"], mem_status, mem_ids, mem_msg, chat_n = await prepare_memory(
                     request["messages"], hit, set(list(skip)[:50]), cur)
                 resp_headers.update(memory_headers(mem_status, mem_ids, chat_n))
+                if mem_status == "used":
+                    note_used(http.headers.get("x-monas-msg") or "", mem_ids, chat_n)
+        if synthetic is None and isinstance(request.get("messages"), list) and not last_turn_has_images(request) and has_images(request) \
+                and not sees_images(hit["device"], hit.get("upstream_model") or "", request.get("model") or ""):
+            request["messages"] = drop_old_images(request["messages"])     # picture-free question to a text-only model: old pictures must not block it
         backend = None if synthetic is not None else upstream_for(hit)
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
@@ -1496,10 +1582,19 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         if backend is not None:
             backend.last_stats = None
         t0 = time.perf_counter()
+        if synthetic is None and isinstance(request.get("messages"), list):
+            try:
+                pred = eta.predict(hit["device"]["name"], model, etamod.prompt_tokens_estimate(request["messages"]), bool(request.get("enable_thinking")))
+                if pred:
+                    resp_headers["X-Monas-Eta"] = json.dumps(pred, separators=(",", ":"))
+            except Exception:
+                pass
 
         def record(timings: dict) -> None:
             total["n"] += 1
             metrics.append({"id": cid, "ts": time.time(), "model": model, "device": hit["device"]["name"], "timings": timings})
+            if synthetic is None:
+                eta.add(hit["device"]["name"], model, timings, bool(request.get("enable_thinking")))
 
         # Plain chat streams live. Tool requests are buffered so tool calls can be parsed.
         if stream and not tools:

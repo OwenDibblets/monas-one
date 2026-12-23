@@ -573,19 +573,20 @@
   .mmore .mv { font: 400 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-right: var(--s2); }
   .mhead { font: 400 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: var(--s4) calc(var(--s2) + 16px) var(--s1); }
 
-  /* soft keyboard: the dock steps aside and the bars sit right above the keys */
+  /* soft keyboard: the dock steps aside and the bars sit right above the keys. body.typing (set the moment a field gets focus on a touch device)
+     does the same job as body.kb so it works even when the keyboard height cannot be measured */
   /* body.kb is set by fitViewport() only while the on-screen keyboard is really up (the visual viewport shrank). The dock leaves,
      the home-indicator inset is gone (the keys cover it) and the composer keeps the small gap it has everywhere else,
      so it sits right on the keys. The padding change lands in the same frame as the resize: nothing jumps when focusing. */
-  body.kb { --safe-b: 0px; }
+  body.kb, body.typing { --safe-b: 0px; }
   /* while typing the menu bar moves to the top (under the header) instead of sitting above the keys, and the screen below it makes room */
-  body.kb #dock { --dock-h: 44px; bottom: auto; top: calc(var(--top) + var(--safe-t) + 2px); }
-  body.kb #compbtn { --dock-w: 52px; }
-  body.kb .view { top: 54px; }
-  body.kb #composerwrap { padding-bottom: var(--s2); }
-  body.kb .tfoot { padding-bottom: var(--s3); }
-  body.kb .view:not(#chat) { padding-bottom: var(--s5); }
-  body.kb #tlist { padding-bottom: var(--s5); }
+  body.kb #dock, body.typing #dock { --dock-h: 44px; bottom: auto; top: calc(var(--top) + var(--safe-t) + 2px); }
+  body.kb #compbtn, body.typing #compbtn { --dock-w: 52px; }
+  body.kb .view, body.typing .view { top: 54px; }
+  body.kb #composerwrap, body.typing #composerwrap { padding-bottom: var(--s2); }
+  body.kb .tfoot, body.typing .tfoot { padding-bottom: var(--s3); }
+  body.kb .view:not(#chat), body.typing .view:not(#chat) { padding-bottom: var(--s5); }
+  body.kb #tlist, body.typing #tlist { padding-bottom: var(--s5); }
   @media (pointer: coarse) {
     .btn, .btn.small, .flip, .check, .nav, .crow, details.fold > summary, .sidehead button { min-height: var(--tap); }
     .flip { min-width: var(--tap); padding-left: var(--s3); padding-right: var(--s3); display: inline-flex; align-items: center; justify-content: center; }
@@ -893,6 +894,7 @@
   .memchip button { font: 700 12px var(--sans); border: 1px solid var(--text); background: none; color: var(--text); padding: 6px 12px; min-height: 36px; cursor: pointer; }
   .memchip button.keep { background: var(--text); color: var(--bg); }
   .memchip.undo { border-style: dashed; color: var(--text); }
+  .eta { font: 400 11px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: var(--s1); }
   .memlist { display: flex; flex-direction: column; margin: var(--s3) 0; }
   .memlist .row { display: flex; gap: var(--s2); align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: var(--s3) 0; }
   .memlist .row .tx { overflow-wrap: anywhere; flex: 1; }
@@ -1097,6 +1099,7 @@
       <div class="memhead"><span class="tag" id="memcount">Loading</span><span class="n" id="memcap"></span></div>
       <p class="help" style="margin-top:0">monas remembers what you tell it and uses it in later chats. It all lives on the hub computer and is only given to models on your own computers, never to a cloud model.</p>
       <div id="memerr"></div>
+      <div id="memrecover"></div>
 
       <div class="memsub">Saving</div>
       <div class="memseg" role="group" aria-label="Auto-save"><button type="button" data-mode="off" aria-pressed="false">Off</button><button type="button" data-mode="ask" aria-pressed="false">Ask</button><button type="button" data-mode="on" aria-pressed="false">On</button></div>
@@ -1125,6 +1128,11 @@
         <button class="btn small" id="memseed" type="button">Re-import starter memory</button>
       </div>
       <div class="row" style="margin-top:var(--s3)"><button class="btn small bad" id="memforget" type="button">Forget everything</button></div>
+
+      <div class="memsub">Backups</div>
+      <p class="help" style="margin-top:0">monas keeps copies of your memory by itself: once a day, before every update, and before Forget everything. They stay on the hub computer. Restoring one takes a safety copy of what is there first.</p>
+      <div id="membk" class="memlist"></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn small" id="membknow" type="button">Back up now</button><button class="btn small bad" id="membkall" type="button">Delete all backups</button></div>
     </div></div>
     <!-- MEMORY SETTINGS END -->
     <div class="set"><h3>Speed</h3><div>
@@ -1893,6 +1901,40 @@ function paint(wrap, body, m) {
   paintImages(wrap, body, m);
 }
 /* ---- "working" feedback: a calm line while the model has not said anything yet. It never touches the scroll position, and only the one small line animates. ---- */
+/* ---- time left: the hub's guess from past replies (reading the prompt, usual length, usual speed), refined by the speed this reply really has ---- */
+function etaSecs(r) {
+  const e = r._eta; if (!e) return null;
+  const now = performance.now(), toks = ((r.content || '').length + (r.reasoning || '').length) / 3.7;
+  if (e.first == null) {                                   // still reading the prompt / loading
+    const waited = (now - e.t0) / 1000;
+    if (waited > e.ttft * 1.6 + 6) return { over: 'Taking longer than usual' };
+    return { left: Math.max(0, e.ttft - waited) + e.tok / e.tps, low: e.n < 3 };
+  }
+  const gen = (now - e.first) / 1000;
+  const live = gen > 2 && toks > 8 ? toks / gen : null;
+  const tps = live ? (0.6 * live + 0.4 * e.tps) : e.tps;
+  if (toks > e.tok * 1.35) return { over: 'Finishing up' };
+  return { left: Math.max(1, (Math.max(e.tok, toks * 1.1) - toks) / tps), low: e.n < 3 };
+}
+function etaText(x) {
+  if (!x) return '';
+  if (x.over) return x.over;
+  const s = Math.round(x.left), pre = x.low ? 'about ' : '~';
+  return s < 90 ? `${pre}${Math.max(2, s)} s left` : `${pre}${Math.round(s / 60)} min left`;
+}
+const etaLive = new Set();   // replies showing a time-left line (liveSet is a WeakSet and can't be walked)
+function etaTick() {
+  for (const r of etaLive) {
+    if (!r._eta) continue;
+    const wrap = document.querySelector(`#thread > .msg[data-id="${r.id}"]`); if (!wrap) continue;
+    const t = etaText(etaSecs(r)); let line = wrap.querySelector(':scope > .eta');
+    if (!t) { line?.remove(); continue; }
+    if (!line) { line = el('div', { class: 'eta', 'data-rid': r.id, role: 'status' }); wrap.insertBefore(line, wrap.querySelector(':scope > .stats, :scope > .rx-row')); }
+    if (line.textContent !== t) line.textContent = t;
+  }
+  document.querySelectorAll('.eta').forEach(l => { for (const r of etaLive) if (r.id === l.dataset.rid && r._eta) return; l.remove(); });
+}
+setInterval(() => { if (!document.hidden) etaTick(); }, 1000);
 function waitLabel(m) {
   const el_ = Math.max(0, nowSec() - (m.ts || nowSec()));
   const hit = findMsg(m.id), prev = hit && hit.arr[hit.i - 1];
@@ -2141,10 +2183,12 @@ async function send() {
     if (typeof memExclude === 'function') { const ex = memExclude(sch); if (ex) headers['X-Monas-Memory-Exclude'] = ex; }   // memories you removed for this chat
     headers['X-Monas-Thread'] = encodeURIComponent(chKey(sch)); headers['X-Monas-Thread-Enc'] = '1'; headers['X-Monas-Msg'] = reply.id; headers['X-Monas-After'] = umsg.id;   // the hub keeps writing the reply even if this page is suspended
     if (S.mode === 'on') await Promise.race([flushOutbox(), sleep(shots.length ? 5000 : 2500)]);   // the question reaches the hub before the request does
+    const tReq = performance.now();
     const ctl = new AbortController(); genCtl = { ctl, id: reply.id, ch: sch, stopped: false };
     const r = await fetch('/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload), signal: ctl.signal });
     answered = true;
     if (typeof memNote === 'function') memNote(reply.id, r.headers);   // which memories this reply used (memory block)
+    try { const h = r.headers.get('X-Monas-Eta'); if (h) { const e = JSON.parse(h); if (e && e.tps > 0 && e.tok > 0) reply._eta = { ...e, t0: tReq, first: null }; etaLive.add(reply); } } catch (_) {}   // the hub's guess from past replies
     if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw Object.assign(new Error(m), { httpStatus: r.status }); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
     const t0 = performance.now(); let tFirst = null, pieces = 0;
@@ -2168,7 +2212,7 @@ async function send() {
           if (d.content) reply.content += d.content;
           if (d.reasoning_content || d.content) {
             pieces++;
-            if (tFirst === null) { tFirst = performance.now(); umsg.seen = true; if (uwrap) receipt(uwrap, umsg); if (syncOn()) syncPatch(sch, umsg.id, { seen: true }); }
+            if (tFirst === null) { tFirst = performance.now(); if (reply._eta) reply._eta.first = tFirst; umsg.seen = true; if (uwrap) receipt(uwrap, umsg); if (syncOn()) syncPatch(sch, umsg.id, { seen: true }); }
           }
           if (!reply.timings && pieces > 1 && tFirst !== null) {
             reply.live = { gen_tps: pieces / Math.max((performance.now() - tFirst) / 1000, 0.001), ttft_ms: tFirst - t0, completion_tokens: pieces, estimated: true };
@@ -2181,13 +2225,13 @@ async function send() {
     const tps = reply.timings?.gen_tps ?? reply.live?.gen_tps;
     if (tps) umsg.tps = Math.round(tps * 10) / 10;
     if (pieces) umsg.seen = true;
-    delete reply.live;
-    reply.status = reply.error ? 'failed' : 'done'; liveSet.delete(reply);
+    delete reply.live; delete reply._eta; etaLive.delete(reply);
+    reply.status = reply.error ? 'failed' : 'done'; liveSet.delete(reply); etaLive.delete(reply); delete reply._eta;
     paint(wrap, body, reply);
     if (uwrap) receipt(uwrap, umsg);
     if (syncOn()) { if (reply.timings) reply.tps = reply.timings.gen_tps ?? undefined; syncPut(sch, reply); syncPatch(sch, umsg.id, umsg.tps ? { seen: true, tps: umsg.tps } : { seen: true }); }
   } catch (e) {
-    liveSet.delete(reply);
+    liveSet.delete(reply); etaLive.delete(reply); delete reply._eta;
     if (genCtl && genCtl.stopped) {   // you pressed Stop: what arrived stays, and it is not an error
       delete reply.live; reply.status = 'done'; paint(wrap, body, reply); if (reply.content || reply.reasoning) umsg.seen = true;
       if (uwrap) receipt(uwrap, umsg);
@@ -3867,7 +3911,7 @@ refresh();
 <script>
 /* ===== MEMORY block: built-in memory, chips under replies, chat search, learn from past chats =====
    Everything here talks to /api/memory/* and /api/chat/search. An older hub answers 404 and the parts hide themselves. */
-const MEM = { ok: null, loaded: false, list: [], total: 0, q: '', kind: '', settings: null, pending: [], recent: [], mine: null, stats: null, used: null, tm: 0, mineTm: 0, err: '' };
+const MEM = { ok: null, loaded: false, list: [], total: 0, q: '', kind: '', settings: null, pending: [], recent: [], mine: null, stats: null, used: null, srvUsed: {}, tm: 0, mineTm: 0, err: '' };
 const memUsed = () => (MEM.used ||= store.json('monas.memused', {}));
 const memSaveUsed = () => { const u = memUsed(), ks = Object.keys(u); if (ks.length > 300) for (const k of ks.slice(0, ks.length - 300)) delete u[k]; store.set('monas.memused', JSON.stringify(u)); };
 const memExcl = () => { const v = store.json('monas.memx', {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
@@ -4024,7 +4068,7 @@ function memPaintList() {
   });
   $('#memmore').hidden = MEM.list.length >= MEM.total;
 }
-async function memRefresh() { try { MEM.stats = await api('/api/memory/stats'); await memLoadList(true); await memLoadRecent(); } catch (_) {} memPaintAll(); memDecorateAll(); }
+async function memRefresh() { try { MEM.stats = await api('/api/memory/stats'); await memLoadList(true); await memLoadRecent(); } catch (_) {} await memLoadBackups(); memPaintAll(); memDecorateAll(); }
 async function memPatch(m, body) { try { await api(`/api/memory/${encodeURIComponent(m.id)}`, { method: 'PATCH', body }); await memRefresh(); } catch (e) { toast(e.message); } }
 async function memEdit(m) {
   const v = await dialog({ title: 'Edit memory', input: 'One short fact', value: m.text, confirm: 'Save' });
@@ -4060,12 +4104,38 @@ $('#memimpfile').addEventListener('change', async (e) => {
   try { const r = await api('/api/memory/import', { method: 'POST', body: JSON.parse(await f.text()) }); toast(`Added ${r.added}, skipped ${r.duplicates + r.skipped}`); await memRefresh(); }
   catch (err) { toast(err instanceof SyntaxError ? 'That file is not valid JSON.' : err.message); }
 });
+/* ---- backups ---- */
+const bkWhen = (t) => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+async function memLoadBackups() { try { MEM.bk = await api('/api/memory/backups'); } catch (_) { MEM.bk = null; } memPaintBackups(); }
+async function memRestore(b) {
+  if (!await askConfirm('Restore this backup?', `This replaces your current memories with the ${plural(b.live, 'memory').replace('memorys', 'memories')} from ${bkWhen(b.created)}. A safety copy of what is there now is taken first, so you can come back.`, 'Restore', false)) return;
+  try { const r = await api(`/api/memory/backups/${encodeURIComponent(b.id)}/restore`, { method: 'POST', body: { confirm: 'restore' } }); toast(`Restored ${plural(r.restored, 'memory').replace('memorys', 'memories')}`); await memRefresh(); }
+  catch (e) { toast(e.message); }
+}
+function memPaintBackups() {
+  const box = $('#membk'), rec = $('#memrecover'); if (!box) return;
+  const bk = MEM.bk, list = bk ? bk.backups : [];
+  rec.replaceChildren(...(bk && bk.recoverable ? [el('div', { class: 'memcard' }, el('div', { class: 't' }, 'Your memory is empty, but a backup still has it'),
+    el('div', { class: 'help' }, `${bkWhen(bk.recoverable.created)}: ${plural(bk.recoverable.live, 'memory').replace('memorys', 'memories')}. Restore it if the memory was lost by accident.`),
+    el('div', { class: 'acts' }, el('button', { class: 'btn small primary', type: 'button', onclick: () => memRestore(bk.recoverable) }, 'Restore')))] : []));
+  const shown = MEM.bkAll ? list : list.slice(0, 6);
+  box.replaceChildren(...(list.length ? shown.map(b => el('div', { class: 'row' }, el('div', { class: 'tx' }, `${bkWhen(b.created)} · ${b.label} · ${plural(b.live, 'memory').replace('memorys', 'memories')}`),
+    el('div', { class: 'memrow-acts' }, el('button', { class: 'btn small', type: 'button', onclick: () => memRestore(b) }, 'Restore'),
+      el('button', { class: 'btn small', type: 'button', 'aria-label': 'Delete this backup', onclick: async () => { if (!await askConfirm('Delete this backup?', bkWhen(b.created) + ' · ' + b.label, 'Delete')) return; try { await api(`/api/memory/backups/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); await memLoadBackups(); } catch (e) { toast(e.message); } } }, 'Delete'))))
+    : [el('div', { class: 'help' }, bk ? 'No backups yet. The first one is made the next time your memory changes.' : 'Could not load backups.')]),
+    ...(list.length > 6 ? [el('div', { class: 'row' }, el('button', { class: 'btn small', type: 'button', onclick: () => { MEM.bkAll = !MEM.bkAll; memPaintBackups(); } }, MEM.bkAll ? 'Show fewer' : `Show all ${list.length}`))] : []));
+}
+$('#membknow').addEventListener('click', async () => { try { const r = await api('/api/memory/backups', { method: 'POST', body: {} }); toast(r.empty ? 'Nothing to back up yet' : 'Backed up'); await memLoadBackups(); } catch (e) { toast(e.message); } });
+$('#membkall').addEventListener('click', async () => {
+  if (!await askConfirm('Delete all backups?', 'This removes every saved copy of your memory, including the safety copy from Forget everything. You will not be able to restore anything afterwards.', 'Delete all')) return;
+  try { await api('/api/memory/backups/delete-all', { method: 'POST', body: { confirm: 'delete backups' } }); toast('Backups deleted'); await memLoadBackups(); } catch (e) { toast(e.message); }
+});
 $('#memseed').addEventListener('click', async () => { try { const r = await api('/api/memory/seed', { method: 'POST', body: {} }); toast(r.added ? `Added ${r.added} starter memories` : 'Starter memory is already in'); await memRefresh(); } catch (e) { toast(e.message); } });
 $('#memforget').addEventListener('click', async () => {
-  const v = await dialog({ title: 'Forget everything?', text: 'This erases every saved memory and every waiting suggestion from the hub. It cannot be undone. Type forget everything to confirm.', input: 'forget everything', confirm: 'Forget everything', danger: true });
+  const v = await dialog({ title: 'Forget everything?', text: 'This erases every saved memory and every waiting suggestion from the hub. A safety copy is kept for 30 days so you can undo it under Backups. Type forget everything to confirm.', input: 'forget everything', confirm: 'Forget everything', danger: true });
   if (v === null) return;
   if (v.trim().toLowerCase() !== 'forget everything') return toast('That is not what it says, so nothing was erased.');
-  try { const r = await api('/api/memory/forget-all', { method: 'POST', body: { confirm: 'forget everything' } }); toast(`Forgot ${plural(r.deleted, 'memory').replace('memorys', 'memories')}`); MEM.pending = []; await memRefresh(); }
+  try { const r = await api('/api/memory/forget-all', { method: 'POST', body: { confirm: 'forget everything' } }); toast(`Forgot ${plural(r.deleted, 'memory').replace('memorys', 'memories')}. Undo it under Backups.`); MEM.pending = []; await memRefresh(); }
   catch (e) { toast(e.message); }
 });
 function openMemorySettings() { showView('settings'); spOpen('memory'); }
@@ -4090,12 +4160,25 @@ async function memShowUsed(u, ch) {
     el('div', { class: 'acts' }, el('button', { class: 'btn fill', type: 'submit' }, 'Done'))));
   d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal ? d.showModal() : d.setAttribute('open', '');
 }
+/* replies from another device (or after clearing the browser) have no local record: ask the hub which memories they were given */
+const memAsk = new Set(); let memAskT = 0;
+function memWantUsed(id) { memAsk.add(id); clearTimeout(memAskT); memAskT = setTimeout(memFetchUsed, 250); }
+async function memFetchUsed() {
+  const ids = [...memAsk].slice(0, 100); memAsk.clear(); if (!ids.length || MEM.ok !== true) return;
+  try {
+    const r = await api('/api/memory/used?ids=' + ids.join(','));
+    const m = (MEM.srvUsed ||= {}); let got = false;
+    for (const id of ids) { m[id] = r.used[id] || null; if (r.used[id]) got = true; }
+    if (got) memDecorateAll();
+  } catch (_) {}
+}
 function memDecorateAll() { document.querySelectorAll('#thread > .msg[data-id]').forEach(n => { const m = findMsg(n.dataset.id); if (m) memDecorate(n, m.m || m); }); }
 function memDecorate(wrap, m) {
   if (!m || !m.id || MEM.ok === false) return;
   if (m.role === 'user') { memBindUser(wrap, m); return; }
   if (m.role !== 'assistant') return;
-  const ch = channel, u = memUsed()[m.id];
+  const ch = channel, u = memUsed()[m.id] || (MEM.srvUsed && MEM.srvUsed[m.id]) || null;
+  if (!u && m.status !== 'streaming' && MEM.srvUsed && !(m.id in MEM.srvUsed)) memWantUsed(m.id);
   const props = (MEM.pending || []).filter(p => p.source && typeof p.source === 'object' && p.source.message_id === m.id && p.op !== 'forget');
   const now = Date.now() / 1000;
   const autos = (MEM.recent || []).filter(r => r.auto && r.source && typeof r.source === 'object' && r.source.message_id === m.id && now - r.created < 600);

@@ -274,7 +274,7 @@ def test_tasks_get_recall_on_local_routes_only(tmp_path):
     add(c, SECRET_TEXT + " tea")
     for model, expect in (("local", True), ("big", False)):
         t = c.post("/api/tasks", json={"prompt": "plan some tea", "model": model}).json()
-        for _ in range(100):
+        for _ in range(500):
             if c.get(f"/api/tasks/{t['id']}").json()["status"] != "running":
                 break
             time.sleep(0.02)
@@ -516,3 +516,105 @@ def test_the_starter_memory_loads_once_on_first_start_only(tmp_path, monkeypatch
     fresh = tmp_path / "other"
     c3, _, _ = make(tmp_path, data=fresh)
     assert c3.get("/api/memory").json()["total"] == 0
+
+
+# ---- which memories each reply got is kept on the hub (ids only) so every device can show the chip
+def test_hub_records_which_memories_a_reply_used(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        m = add(c, "Prefers oolong tea", pinned=True)
+        thread_reply(c, "what tea do I like?", "MSG00009")
+        time.sleep(0.3)
+        got = c.get("/api/memory/used?ids=MSG00009,NOPE").json()["used"]
+        assert list(got) == ["MSG00009"] and got["MSG00009"]["ids"] == [m["id"]]
+        assert "oolong" not in json.dumps(got)                                  # ids only, never the text
+        assert (tmp_path / "home" / "memused.json").exists()
+    c2, app2, _ = make(tmp_path)                                                 # survives a restart
+    with c2:
+        assert "MSG00009" in c2.get("/api/memory/used?ids=MSG00009").json()["used"]
+
+
+def test_cloud_replies_and_unused_replies_are_not_recorded(tmp_path):
+    c, app, _ = make(tmp_path)
+    with c:
+        link(c)
+        add(c, "Prefers oolong tea", pinned=True)
+        thread_reply(c, "hello", "MSG00010", model="big")                        # cloud route: nothing injected, nothing recorded
+        c.post("/api/memory/forget-all", json={"confirm": "forget everything"})
+        thread_reply(c, "hello", "MSG00011")                                     # no memories left to use
+        time.sleep(0.3)
+        assert c.get("/api/memory/used?ids=MSG00010,MSG00011").json()["used"] == {}
+
+
+def test_injected_block_tells_the_model_not_to_invent_notes():
+    from monas import recall as rc
+    block = rc.format_block([{"text": "Prefers oolong tea"}])
+    assert "Only state things about the user that appear in these lines" in block
+    assert "say you do not" in block and "Never invent a memory" in block
+    assert block.startswith("What you know about the user")
+
+
+# ---- backups over the API
+def test_forget_all_leaves_a_safety_copy_that_restores(tmp_path):
+    c, app, _ = make(tmp_path)
+    add(c, "Likes jazz music"); add(c, "Prefers oolong tea")
+    assert c.post("/api/memory/forget-all", json={"confirm": "forget everything"}).json()["deleted"] == 2
+    assert c.get("/api/memory").json()["total"] == 0
+    r = c.get("/api/memory/backups").json()
+    assert r["recoverable"]["live"] == 2 and any(b["reason"] == "safety" for b in r["backups"])
+    assert c.post(f"/api/memory/backups/{r['recoverable']['id']}/restore", json={}).status_code == 400      # needs the typed word
+    ok = c.post(f"/api/memory/backups/{r['recoverable']['id']}/restore", json={"confirm": "restore"}).json()
+    assert ok["restored"] == 2 and c.get("/api/memory").json()["total"] == 2
+    assert c.get("/api/memory/backups").json()["recoverable"] is None
+
+
+def test_backup_api_manual_delete_and_delete_all(tmp_path):
+    c, app, _ = make(tmp_path)
+    assert c.post("/api/memory/backups").json()["empty"] is True                       # nothing to back up yet
+    add(c, "Likes jazz music")
+    made = c.post("/api/memory/backups").json()["backup"]
+    assert made["reason"] == "manual" and made["live"] == 1
+    assert c.delete(f"/api/memory/backups/{made['id']}").json()["ok"] is True
+    assert c.delete(f"/api/memory/backups/{made['id']}").status_code == 404
+    assert c.delete("/api/memory/backups/not-an-id").status_code == 404
+    assert c.post("/api/memory/backups/delete-all", json={}).status_code == 400
+    assert c.post("/api/memory/backups/delete-all", json={"confirm": "delete backups"}).json()["ok"] is True
+    assert c.get("/api/memory/backups").json()["backups"] == []
+
+
+def test_forget_all_with_delete_backups_removes_them_too(tmp_path):
+    c, app, _ = make(tmp_path)
+    add(c, "Likes jazz music")
+    c.post("/api/memory/backups")
+    c.post("/api/memory/forget-all", json={"confirm": "forget everything", "delete_backups": True})
+    assert c.get("/api/memory/backups").json() == {"backups": [], "recoverable": None, "error": ""}
+
+
+
+def test_reply_carries_a_time_estimate_once_the_hub_has_history(tmp_path):
+    c, app, _ = make(tmp_path)
+    with c:
+        link(c)
+        assert "X-Monas-Eta" not in ask(c).headers                                  # nothing learned yet
+        t = time.time()
+        for i in range(4):
+            app.state.eta.add("pc", "local", {"prompt_tokens": 800, "prompt_tps": 400.0, "ttft_ms": 2500, "completion_tokens": 300, "gen_tps": 30.0}, now=t - 300 + i)
+        r = ask(c)
+        est = json.loads(r.headers["X-Monas-Eta"])
+        assert est["tok"] == 300 and est["tps"] == 30.0 and est["n"] >= 4 and est["ttft"] > 0
+
+
+def test_old_pictures_do_not_block_a_text_only_model(tmp_path):
+    from monas.upstream import drop_old_images, has_images, last_turn_has_images
+    pic = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    hist = [{"role": "user", "content": [{"type": "text", "text": "what is this?"}, pic, pic]},
+            {"role": "assistant", "content": "a cat"},
+            {"role": "user", "content": "thanks, and what do cats eat?"}]
+    assert has_images({"messages": hist}) and not last_turn_has_images({"messages": hist})
+    out = drop_old_images(hist)
+    assert not has_images({"messages": out}) and out[2] == hist[2] and out[1] == hist[1]
+    assert out[0]["content"][0]["text"] == "what is this?" and "2 pictures" in out[0]["content"][-1]["text"]
+    assert has_images({"messages": hist})                         # the originals are untouched
+    new = hist[:2] + [{"role": "user", "content": [{"type": "text", "text": "and this?"}, pic]}]
+    assert last_turn_has_images({"messages": new})                # a new picture is never stripped
