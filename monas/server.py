@@ -265,6 +265,46 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     embedder = Embedder(store, find_device, devices.auth_headers, device_transport)
     app.state.store, app.state.embedder = store, embedder
     eta = etamod.EtaModel(data_dir / "eta.json")          # how long replies usually take on each computer/model (numbers only)
+    learned_path = data_dir / "ctx_learned.json"
+    try:
+        ctx_learned = {k: v for k, v in json.loads(learned_path.read_text()).items() if isinstance(v, int)}
+    except (OSError, ValueError, AttributeError):
+        ctx_learned = {}
+
+    props_tried: set = set()
+
+    async def probe_props(hit_: dict, backend_) -> None:
+        """Once per computer: a llama.cpp style server states its window on /props. Quiet and best-effort."""
+        did = hit_["device"].get("id", "")
+        if did in props_tried or hit_["device"].get("cloud") or hit_["device"].get("ctx"):
+            return
+        props_tried.add(did)
+        try:
+            root = str(backend_.base_url).rstrip("/")
+            root = root[:-3] if root.endswith("/v1") else root
+            r = await asyncio.wait_for(backend_.client.get(f"{root}/props"), timeout=5)
+            n = ((r.json() or {}).get("default_generation_settings") or {}).get("n_ctx") if r.status_code == 200 else None
+            if isinstance(n, int) and n >= 512:
+                learn_ctx(hit_, f"n_ctx {n} context")
+        except Exception:
+            pass
+
+    def learn_ctx(hit_: "dict | None", text: str) -> None:
+        """A model said "too long, my window is N": remember N for that model (a number only, never the text)."""
+        try:
+            n = ctxwin.parse_overflow(text)
+            if not n or not hit_:
+                return
+            key = f"{hit_['device'].get('id', '')}|{hit_.get('upstream_model') or ''}"
+            if ctx_learned.get(key) != n:
+                ctx_learned[key] = n
+                if len(ctx_learned) > 200:
+                    ctx_learned.pop(next(iter(ctx_learned)))
+                tmp = learned_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(ctx_learned)); os.replace(tmp, learned_path)
+        except Exception:
+            pass
+
     summaries = ctxwin.SummaryCache()                         # folded-chat summaries, in memory only
     app.state.eta = eta
 
@@ -337,7 +377,13 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 cos = None
                 if embedder.enabled():
                     cos = await embedder.scores(rc.last_user_text(messages), live)
-                res = rc.recall(live, messages, k=store.settings["max_recall"], exclude=exclude, cosine=cos)
+                if store.settings.get("recall_mode", "all") == "all":
+                    dev, um = ((hit or {}).get("device") or {}), ((hit or {}).get("upstream_model") or "")
+                    win, _ = ctxwin.window_for(dev, um, "", store.settings.get("ctx_default", 32768), ctx_learned)
+                    toks = min(int(store.settings.get("recall_tokens", 3000)), int(win * 0.15))
+                    res = rc.recall(live, messages, exclude=exclude, cosine=cos, everything=True, budget=max(1500, int(toks * 3.5)))
+                else:
+                    res = rc.recall(live, messages, k=store.settings["max_recall"], exclude=exclude, cosine=cos)
             chat_hits = []
             if store.settings.get("use_past_chats", True):
                 chat_hits = past_chat_hits(chatindex, rc.last_user_text(messages), current)
@@ -1610,7 +1656,9 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         model = request.get("model") or "monas"
         if synthetic is None and isinstance(request.get("messages"), list):
             try:
-                win, known = ctxwin.window_for(hit["device"], hit.get("upstream_model") or "", model, store.settings.get("ctx_default", 32768))
+                if backend is not None and not hit["device"].get("ctx"):
+                    asyncio.get_running_loop().create_task(probe_props(hit, backend))
+                win, known = ctxwin.window_for(hit["device"], hit.get("upstream_model") or "", model, store.settings.get("ctx_default", 32768), ctx_learned)
                 cst = ctxwin.status(request["messages"], win, known)
                 if store.settings.get("ctx_compress") and not request.get("tools") and backend is not None and cst["used"] > win * ctxwin.TRIGGER:
                     done = await fold_context(request["messages"], backend, win)
@@ -1687,6 +1735,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                             backend.last_stats = None
                             continue
                         logs.add("error", f"{hit['device']['name']}: {exc.__class__.__name__}")
+                        learn_ctx(hit, str(exc))
                         yield "error", f"\n[{hit['device']['name']} stopped answering]"
                         break
                 for kind, text in splitter.flush():
@@ -1864,7 +1913,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             logs.add("error", f"{hit['device']['name']}: this model cannot read images")
             return JSONResponse({"error": {"message": NO_VISION_TEXT, "type": "no_vision"}}, status_code=400)
         except Exception as exc:
-            logs.add("error", f"{hit['device']['name']}: {exc}")
+            logs.add("error", f"{hit['device']['name']}: {exc}"); learn_ctx(hit, str(exc))
             return JSONResponse({"error": {"message": f"{hit['device']['name']} failed: {exc}", "type": "backend_error"}},
                                 status_code=502)
         timings = build_timings(t0, None, time.perf_counter(), comp.prompt_tokens, comp.completion_tokens, comp.stats)

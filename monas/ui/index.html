@@ -1117,10 +1117,11 @@
       <p class="help" id="memmodehelp"></p>
       <div class="mem-grid" style="margin-top:var(--s3)">
         <label>Memory model<select id="memmodel" class="field"></select></label>
+        <label>How much to recall<select id="memamount" class="field"><option value="all">Everything that fits</option><option value="relevant">Only the most relevant</option></select></label>
         <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="mempast"> Use past chats</label>
         <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="memthink"> Think before saving</label>
       </div>
-      <p class="help">The memory model reads each finished exchange on one of your own computers and picks out lasting facts about you. Pick a small, quick local model. “Use past chats” also lets a reply draw on a few short lines from your other chats.</p>
+      <p class="help">The memory model reads each finished exchange on one of your own computers and picks out lasting facts about you. Pick a small, quick local model. “Use past chats” also lets a reply draw on a few short lines from your other chats. “Everything that fits” gives the model your whole memory, most relevant first, up to about 15% of its window (and never more than the budget); “Only the most relevant” sends just the best matches.</p>
 
       <div id="mempendbox" hidden><div class="memsub">Waiting for you</div><div id="mempend"></div></div>
 
@@ -1151,6 +1152,7 @@
       <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxcomp"> Compress long chats</label>
       <p class="help">When a chat fills most of the model's context window, the oldest messages are folded into a short summary made by the same model, so it keeps going without forgetting the point. Your saved chat is never changed, and a marker shows where it happened. Off by default.</p>
       <div class="mem-grid" style="margin-top:var(--s3)"><label>Window to assume when a model doesn't report one<select id="cxdef" class="field"></select></label></div>
+      <div class="memsub" style="margin-top:var(--s4)">Detected windows</div><div id="cxwins" class="help" style="white-space:pre-wrap"></div>
       <p class="help">LM Studio reports each model's real window, which is used when available. The bar above the message box turns amber at 75% and red at 90%.</p></div></div>
 
     <div class="set"><h3>Speed</h3><div>
@@ -1968,6 +1970,11 @@ async function cxLoadSettings() {
   const sel = $('#cxdef'); if (!sel._built) { sel._built = true; sel.replaceChildren(...[4096, 8192, 16384, 32768, 65536, 131072, 262144].map(n => el('option', { value: String(n) }, fmtK(n) + ' tokens'))); }
   sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress;
   if (typeof spRefresh === 'function') spRefresh();
+  try {
+    const dv = (await api('/api/devices')).devices || [], rows = [];
+    for (const d of dv) for (const id of (d.models || [])) rows.push(`${d.name} · ${id}: ` + ((d.ctx && d.ctx[id]) ? fmtK(d.ctx[id]) + ' tokens' : 'not reported (assumes ' + fmtK(CX.settings.ctx_default) + ')'));
+    $('#cxwins').textContent = rows.length ? rows.slice(0, 40).join('\n') : 'No computers connected yet.';
+  } catch (_) {}
 }
 async function cxSave(body) { try { CX.settings = await api('/api/memory/settings', { method: 'PUT', body }); } catch (e) { toast(e.message); } cxLoadSettings(); }
 $('#cxcomp')?.addEventListener('change', (e) => cxSave({ ctx_compress: e.target.checked }));
@@ -4062,6 +4069,7 @@ function memPaintMode() {
     sel.value = se.memory_model || '';
   }
   $('#mempast').checked = se.use_past_chats !== false;
+  if (document.activeElement !== $('#memamount')) $('#memamount').value = se.recall_mode || 'all';
   $('#memthink').checked = se.memory_think !== false;
 }
 async function memSaveSettings(body) {
@@ -4070,6 +4078,7 @@ async function memSaveSettings(body) {
 }
 document.querySelectorAll('.memseg button').forEach(b => b.addEventListener('click', () => memSaveSettings({ auto_save: b.dataset.mode })));
 $('#memmodel').addEventListener('change', (e) => memSaveSettings({ memory_model: e.target.value }));
+$('#memamount').addEventListener('change', (e) => memSaveSettings({ recall_mode: e.target.value }));
 $('#mempast').addEventListener('change', (e) => memSaveSettings({ use_past_chats: e.target.checked }));
 $('#memthink').addEventListener('change', (e) => memSaveSettings({ memory_think: e.target.checked }));
 

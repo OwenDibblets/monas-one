@@ -264,6 +264,7 @@ def test_memory_is_added_in_front_of_list_content(tmp_path):
     add(c, "pc", "http://pc.ts:8080")
     c.put("/api/hub/routes", json={"name": "local", "device": "pc"})
     assert c.post("/api/memory", json={"text": "Owns two cats"}).status_code == 201
+    c.put("/api/memory/settings", json={"recall_mode": "relevant"})
     msg = {"role": "user", "content": [{"type": "text", "text": "which cats are in this picture?"}, IMG_MSG["content"][1]]}
     r = c.post("/v1/chat/completions", json={"model": "local", "messages": [msg]})
     assert r.status_code == 200 and r.headers["x-monas-memory"] == "used"

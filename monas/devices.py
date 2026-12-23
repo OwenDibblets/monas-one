@@ -114,18 +114,33 @@ def _vision_native(data) -> dict:
             if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("type")}
 
 
+CTX_KEYS = ("loaded_context_length", "context_length", "context_window", "n_ctx", "max_model_len", "max_context_length",
+            "max_context", "ctx_len", "context_size", "max_seq_len", "n_ctx_train")
+
+
+def _ctx_value(row: dict):
+    """The context window one model-list row reports, whatever the server calls it (LM Studio, llama.cpp, vLLM, Strata ...)."""
+    for box in (row, row.get("meta"), row.get("details"), row.get("model_info"), row.get("config"), row.get("limits")):
+        if not isinstance(box, dict):
+            continue
+        for k in CTX_KEYS:
+            v = box.get(k)
+            if isinstance(v, str) and v.isdigit():
+                v = int(v)
+            if isinstance(v, int) and not isinstance(v, bool) and 512 <= v <= 64_000_000:
+                return v
+    return None
+
+
 def _ctx_native(data) -> dict:
-    """LM Studio's native list: the window a loaded model runs with, else the most it supports. {model id: tokens}."""
-    rows = data.get("data", []) if isinstance(data, dict) else []
+    """{model id: window in tokens} from any model list: LM Studio's native list, an OpenAI-style one with extras, llama.cpp, vLLM."""
+    rows = data.get("data", []) if isinstance(data, dict) else data if isinstance(data, list) else []
     out = {}
     for m in rows:
-        if not (isinstance(m, dict) and isinstance(m.get("id"), str)):
-            continue
-        for k in ("loaded_context_length", "max_context_length"):
-            v = m.get(k)
-            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+        if isinstance(m, dict) and isinstance(m.get("id"), str):
+            v = _ctx_value(m)
+            if v:
                 out[m["id"]] = v
-                break
     return out
 
 
@@ -192,6 +207,7 @@ async def probe_endpoint(client: httpx.AsyncClient, url: str, kind: str, token: 
                     ctx = _ctx_native(data)
             else:
                 found = _ids_openai(data)
+                ctx = ctx or _ctx_native(data)
             answered = True
             tried.append({"url": target, "status": r.status_code,
                           "note": f"{len(found)} model(s)" if found else "answered but listed no models"})

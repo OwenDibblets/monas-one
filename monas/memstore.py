@@ -29,7 +29,7 @@ MAX_PENDING = 300
 PENDING_DAYS = 14
 UNDO_SECONDS = 600
 AUTO_MODES = ("off", "ask", "on")
-DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "ctx_compress": False, "ctx_default": 32768}
+DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "recall_mode": "all", "recall_tokens": 3000, "ctx_compress": False, "ctx_default": 32768}
 
 
 class MemError(Exception):
@@ -318,6 +318,14 @@ class MemoryStore:
                 elif key == "use_past_chats":
                     if not isinstance(val, bool):
                         raise MemError("use_past_chats must be true or false")
+                    out[key] = val
+                elif key == "recall_mode":
+                    if val not in ("all", "relevant"):
+                        raise MemError("recall_mode must be all or relevant")
+                    out[key] = val
+                elif key == "recall_tokens":
+                    if isinstance(val, bool) or not isinstance(val, int) or not 500 <= val <= 40000:
+                        raise MemError("recall_tokens must be a whole number from 500 to 40000")
                     out[key] = val
                 elif key == "memory_think":
                     if not isinstance(val, bool):
