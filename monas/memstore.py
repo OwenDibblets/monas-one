@@ -19,7 +19,7 @@ import unicodedata
 from pathlib import Path
 
 from . import __version__ as _APP_VERSION
-from . import membackup
+from . import dedupe, membackup
 
 KINDS = ("fact", "preference", "person", "project", "plan", "decision")
 MAX_TEXT = 300
@@ -29,7 +29,7 @@ MAX_PENDING = 300
 PENDING_DAYS = 14
 UNDO_SECONDS = 600
 AUTO_MODES = ("off", "ask", "on")
-DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "recall_mode": "all", "recall_tokens": 3000, "ctx_compress": False, "ctx_default": 32768}
+DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "recall_mode": "all", "recall_tokens": 3000, "ctx_compress": False, "keep_warm": False, "ctx_default": 32768}
 
 
 class MemError(Exception):
@@ -331,6 +331,10 @@ class MemoryStore:
                     if not isinstance(val, bool):
                         raise MemError("memory_think must be true or false")
                     out[key] = val
+                elif key == "keep_warm":
+                    if not isinstance(val, bool):
+                        raise MemError("keep_warm must be true or false")
+                    out[key] = val
                 elif key == "ctx_compress":
                     if not isinstance(val, bool):
                         raise MemError("ctx_compress must be true or false")
@@ -409,7 +413,7 @@ class MemoryStore:
         return dict(r) if r and not r.get("deleted") else None
 
     def add(self, text, kind=None, topic=None, source=None, pinned: bool = False, replaces: "str | None" = None,
-            auto: bool = False, check_instruction: bool = False) -> tuple[dict, str]:
+            auto: bool = False, check_instruction: bool = False, force: bool = False) -> tuple[dict, str]:
         """Save one fact. Returns (record, "created" | "duplicate"). Raises MemError."""
         text, kind, topic, source = clean_text(text), clean_kind(kind), clean_topic(topic), clean_source(source)
         if looks_secret(text):
@@ -421,6 +425,18 @@ class MemoryStore:
             dup = self._find_dup(norm_key(text))
             if dup is not None:
                 dup = {**dup, "updated": now}
+                if pinned:
+                    dup["pinned"] = True
+                self._io(self.facts.append, dup)
+                self._maybe_compact()
+                self._changed("facts")
+                return dict(dup), "duplicate"
+            near = None if force else dedupe.find_similar(text, self.live())
+            if near is not None and near[0]["id"] != replaces:
+                old = near[0]
+                dup = {**old, "updated": now}
+                if dedupe.richer(text, old["text"]):
+                    dup["text"] = text                  # the new wording says more: keep that one, still a single fact
                 if pinned:
                     dup["pinned"] = True
                 self._io(self.facts.append, dup)
@@ -476,7 +492,7 @@ class MemoryStore:
             self._changed("facts")
             return dict(new)
 
-    def delete(self, fid: str) -> bool:
+    def delete(self, fid: str, scrub_backups: bool = True) -> bool:
         """Tombstone with the text erased (the line that held the text is gone after compaction)."""
         with self.lock:
             r = self.facts.rows.get(fid)
@@ -485,7 +501,8 @@ class MemoryStore:
             self._io(self.facts.append, {**r, "text": "", "deleted": True, "updated": time.time(), "pinned": False})
             # Erase the old text from disk now: delete is a privacy action, not just a flag.
             self._scrub()
-            self.backups.scrub(fid)                  # and out of every backup too
+            if scrub_backups:
+                self.backups.scrub(fid)              # and out of every backup too
             self._changed("facts")
             return True
 
@@ -494,6 +511,33 @@ class MemoryStore:
             self.facts.rewrite({k: v for k, v in self.facts.rows.items() if not v.get("deleted")})
         except OSError:
             pass
+
+    def duplicate_groups(self) -> list:
+        """Sets of live facts that say the same thing. Each set is best first: the first is the one to keep."""
+        with self.lock:
+            return [[dict(f) for f in g] for g in dedupe.groups(self.live())]
+
+    def merge(self, keep: str, drop: list) -> dict:
+        """Fold duplicates into one fact. A safety backup is made first and keeps the folded ones, so Backups can undo it."""
+        with self.lock:
+            k = self.facts.rows.get(keep)
+            if not k or k.get("deleted") or k.get("superseded_by"):
+                raise MemError("That memory is gone.", 404, "not_found")
+            drops = [d for d in dict.fromkeys(drop) if d != keep]
+            rows = [self.facts.rows.get(d) for d in drops]
+            if not drops or any((not r) or r.get("deleted") for r in rows):
+                raise MemError("Some of those memories are already gone. Refresh and try again.", 409, "stale")
+            try:
+                self.backups.create("safety", force=True)
+            except Exception as exc:                 # no safety copy, no merge
+                raise MemError("Could not make a safety copy first, so nothing was merged.", 500, "storage") from exc
+            now = time.time()
+            if any(r.get("pinned") for r in rows) and not k.get("pinned"):
+                self._io(self.facts.append, {**k, "pinned": True, "updated": now})
+            for d in drops:
+                self.delete(d, scrub_backups=False)
+            self._changed("facts")
+            return {"kept": keep, "merged": len(drops)}
 
     def forget_all(self, delete_backups: bool = False) -> int:
         """Erase everything. A safety copy is taken first (and kept 30 days) so a slip can be undone from Settings,
@@ -637,6 +681,11 @@ class MemoryStore:
                     raise MemError("not a durable fact about the user", 422, "rejected")
                 key = norm_key(text)
                 if self._find_dup(key) or any(p.get("op", "add") == "add" and norm_key(p["text"]) == key for p in self.pend.rows.values()):
+                    return None
+                near = dedupe.find_similar(text, self.live())
+                if near is not None and near[0]["id"] != replaces:
+                    return None
+                if any(p.get("op", "add") == "add" and dedupe.similarity(text, p["text"]) >= dedupe.THRESHOLD for p in self.pend.rows.values()):
                     return None
                 if len(self.pend.rows) >= MAX_PENDING:
                     oldest = min(self.pend.rows.values(), key=lambda p: p["created"])

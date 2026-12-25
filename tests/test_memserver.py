@@ -765,3 +765,44 @@ def test_device_list_carries_the_context_windows_the_computer_reports(tmp_path):
         c.post("/api/devices", json={"name": "pc", "url": "http://pc.ts:1234", "kind": "lmstudio"})
         devs = c.get("/api/devices").json()["devices"]
         assert devs[0].get("ctx") == {"qwen": 12288}
+
+
+def test_memory_text_stays_identical_within_a_chat_so_the_prompt_cache_keeps_working(tmp_path):
+    c, app, fake = make(tmp_path)
+    with c:
+        link(c)
+        add(c, "Prefers oolong tea in the evening")
+        chat = [{"role": "user", "content": "hello, first message of this chat"}]
+        ask_msgs = lambda msgs: c.post("/v1/chat/completions", json={"model": "local", "messages": msgs})
+        r1 = ask_msgs(chat)
+        first = fake.chats()[-1][1]["messages"][0]["content"]
+        add(c, "Drives a 2025 Kia K4")                                       # saved while the chat is going on
+        chat2 = chat + [{"role": "assistant", "content": "hi"}, {"role": "user", "content": "second message"}]
+        r2 = ask_msgs(chat2)
+        assert fake.chats()[-1][1]["messages"][0]["content"] == first            # same text: the model's cache still matches
+        assert r2.headers["x-monas-memory-count"] == r1.headers["x-monas-memory-count"] == "1"
+        r3 = ask_msgs([{"role": "user", "content": "a different chat entirely"}])
+        assert r3.headers["x-monas-memory-count"] == "2"                         # a new chat sees the new fact
+        fid = [m["id"] for m in c.get("/api/memory").json()["memories"] if "oolong" in m["text"]][0]
+        assert c.delete(f"/api/memory/{fid}").status_code in (200, 204)
+        ask_msgs(chat2)
+        sent = fake.chats()[-1][1]["messages"][0]["content"]
+        assert "oolong" not in sent and "Kia" in sent                              # forgetting something refreshes the text at once
+
+
+def test_keep_warm_pings_only_when_on_and_idle_and_local(tmp_path):
+    import asyncio
+    c, app, fake = make(tmp_path)
+    link(c)
+    ask(c)                                                    # a chat on the local computer
+    n = len(fake.chats())
+    run = app.state.keep_warm_once
+    t = app.state.last_use["ts"]
+    assert asyncio.run(run(t + 9000)) is False                # off by default
+    assert c.put("/api/memory/settings", json={"keep_warm": True}).status_code == 200
+    assert asyncio.run(run(t + 10)) is False                  # just used: no ping
+    assert asyncio.run(run(t + 900)) is True                  # idle: one tiny ping
+    assert len(fake.chats()) == n + 1 and fake.chats()[-1][1]["max_tokens"] == 1
+    assert asyncio.run(run(t + 1000)) is False                # not again right away
+    assert asyncio.run(run(t + 13 * 3600)) is False           # nobody chatted for half a day: stop
+    assert c.put("/api/memory/settings", json={"keep_warm": "yes"}).status_code == 400

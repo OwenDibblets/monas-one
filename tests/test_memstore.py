@@ -1,6 +1,7 @@
 """Built-in memory: the store (atomic writes, corruption, concurrency, dedupe, guards), recall and the extractor parser."""
 import json
 import os
+import uuid
 import random
 import stat
 import threading
@@ -195,6 +196,10 @@ def test_compaction_drops_tombstones_and_keeps_history(tmp_path, monkeypatch):
     assert MemoryStore(s.dir).get(a["id"])["text"] == "fact a"
 
 
+WORDS = ("amber basil cedar dune ember fjord glade harbor iris jade kelp lotus maple nectar opal pine quartz reed sage tulip umber vale willow yarrow zinc "
+         "anchor bridge canyon delta estuary forest garden hollow island jungle knoll lagoon meadow nook orchard prairie quarry ridge summit tundra valley").split()
+
+
 def test_concurrent_writers_never_lose_or_tear_a_record(tmp_path):
     s = store(tmp_path)
     errs = []
@@ -202,7 +207,7 @@ def test_concurrent_writers_never_lose_or_tear_a_record(tmp_path):
     def work(n):
         try:
             for i in range(40):
-                s.add(f"thread {n} fact {i} about topic{n}")
+                s.add(" ".join(random.Random(n * 1000 + i).sample(WORDS, 6)))
         except Exception as exc:       # pragma: no cover
             errs.append(exc)
 

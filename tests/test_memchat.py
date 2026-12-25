@@ -124,6 +124,7 @@ def test_snippets_from_other_chats_are_injected_with_a_label(tmp_path):
     assert fake.chats()[-1][1]["messages"][0]["role"] == "user"
     # facts and chats share ONE system message
     add(c, "Travels with a sister who likes Kyoto food", kind="person")
+    q = "Where should we stay in Kyoto for the April trip, please?"      # a new chat: a new fact shows up there
     r = c.post("/v1/chat/completions", headers={"X-Monas-Thread": "other"}, json={"model": "local", "messages": [{"role": "user", "content": q}]})
     msgs = fake.chats()[-1][1]["messages"]
     assert [m["role"] for m in msgs] == ["system", "user"] and r.headers["x-monas-memory-count"] == "1" and r.headers["x-monas-memory-chats"] == "2"

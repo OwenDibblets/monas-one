@@ -93,7 +93,7 @@ class MemoryWorker:
         model is shown. mode 'on' saves, anything else proposes. Returns how many new facts came out, or None if no
         local model answered."""
         live = self.store.live()
-        known = recall(live, [{"role": "user", "content": probe_text[:1500]}], k=15, budget=6000).items
+        known = recall(live, [{"role": "user", "content": probe_text[:1500]}], everything=True, budget=9000).items   # all it already knows, so it never re-adds
         if len(known) < 15:     # fill up with the newest facts so the model also sees recent context
             have = {f["id"] for f in known}
             known += [f for f in sorted(live, key=lambda f: -f.get("updated", 0)) if f["id"] not in have][:15 - len(known)]

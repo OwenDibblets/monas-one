@@ -1142,6 +1142,11 @@
       </div>
       <div class="row" style="margin-top:var(--s3)"><button class="btn small bad" id="memforget" type="button">Forget everything</button></div>
 
+      <div class="memsub">Tidy up</div>
+      <p class="help" style="margin-top:0">monas already skips a memory that says the same thing as one it has. This finds ones that slipped in earlier and lets you merge them. The kept memory takes the best wording, and a backup is taken first.</p>
+      <div id="memdup" class="memlist"></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn small" id="memdupfind" type="button">Find duplicates</button><button class="btn small" id="memdupall" type="button" hidden>Merge all</button></div>
+
       <div class="memsub">Backups</div>
       <p class="help" style="margin-top:0">monas keeps copies of your memory by itself: once a day, before every update, and before Forget everything. They stay on the hub computer. Restoring one takes a safety copy of what is there first.</p>
       <div id="membk" class="memlist"></div>
@@ -1150,6 +1155,8 @@
     <!-- MEMORY SETTINGS END -->
     <div class="set" id="cxset"><h3>Context</h3><div>
       <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxcomp"> Compress long chats</label>
+      <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxwarm"> Keep my usual model ready</label>
+      <p class="help" style="margin-top:0">Every ten minutes while you are away, monas sends one tiny message to the local model you used last, so it is not unloaded and the first reply is not slow. It stops after 12 hours without a chat and never touches a cloud model. Off by default.</p>
       <p class="help">When a chat fills most of the model's context window, the oldest messages are folded into a short summary made by the same model, so it keeps going without forgetting the point. Your saved chat is never changed, and a marker shows where it happened. Off by default.</p>
       <div class="mem-grid" style="margin-top:var(--s3)"><label>Window to assume when a model doesn't report one<select id="cxdef" class="field"></select></label></div>
       <div class="memsub" style="margin-top:var(--s4)">Detected windows</div><div id="cxwins" class="help" style="white-space:pre-wrap"></div>
@@ -1330,7 +1337,7 @@ let lastMain = 'chat';   // the screen Settings returns to
 const SPI = {
   plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>', sync: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
   brain: '<path d="M12 4v16M12 6c-3-3-8 0-6 4-3 1-2 6 1 6 0 3 4 4 5 2M12 6c3-3 8 0 6 4 3 1 2 6-1 6 0 3-4 4-5 2"/>', bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
-  image: '<rect x="3" y="4" width="18" height="16"/><path d="M3 16l5-5 4 4 3-3 6 6M9 9h.01"/>', gauge: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/>',
+  image: '<rect x="3" y="4" width="18" height="16"/><path d="M3 16l5-5 4 4 3-3 6 6M9 9h.01"/>', gauge: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/>', window: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 14h6"/>',
   down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', list: '<path d="M4 6h16M4 12h16M4 18h10"/>' };
 const SP = [
   { g: 0, id: 'connect', label: 'Connect an app', icon: 'plug', sets: ['Connect an app', 'Access token'], card: true },
@@ -1338,7 +1345,7 @@ const SP = [
   { g: 1, id: 'memory', label: 'Memory', icon: 'brain', sets: ['Memory'], val: () => (typeof MEM !== 'undefined' && MEM.stats && MEM.stats.live) ? String(MEM.stats.live) : '' },
   { g: 1, id: 'notifications', label: 'Notifications', icon: 'bell', sets: ['Notifications'] },
   { g: 1, id: 'import', label: 'Screenshot import', icon: 'image', sets: ['Screenshot import'] },
-  { g: 1, id: 'context', label: 'Context', icon: 'gauge', sets: ['Context'], val: () => (typeof CX !== 'undefined' && CX.settings) ? (CX.settings.ctx_compress ? 'Compressing' : 'Meter') : '' },
+  { g: 1, id: 'context', label: 'Context', icon: 'window', sets: ['Context'], val: () => (typeof CX !== 'undefined' && CX.settings) ? (CX.settings.ctx_compress ? 'Compressing' : 'Meter') : '' },
   { g: 2, id: 'speed', label: 'Speed', icon: 'gauge', sets: ['Speed'], card: true },
   { g: 2, id: 'updates', label: 'Updates', icon: 'down', sets: ['Updates'], card: true, val: () => (typeof status !== 'undefined' && status && status.version) ? 'v' + status.version : '' },
   { g: 2, id: 'activity', label: 'Activity', icon: 'list', sets: ['Activity'] },
@@ -1918,7 +1925,10 @@ function paint(wrap, body, m) {
   let sl = wrap.querySelector('.stats');
   if (st) { if (!sl) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); else if (sl.textContent !== st) sl.textContent = st; }
   else sl?.remove();
-  if (m.error) body.append(el('div', { class: 'err' }, m.error === NO_VISION ? NO_VISION : `That didn't go through: ${m.error}`));
+  if (m.error) {
+    const f = m.error === NO_VISION ? { msg: NO_VISION } : friendlyError(m.error);
+    body.append(el('div', { class: 'err' }, f.msg, ...(m.role === 'assistant' && m.error !== NO_VISION ? [' ', el('button', { class: 'flip go', type: 'button', onclick: () => retryReply(m) }, 'Try again')] : [])));
+  }
   wrap.classList.toggle('stopped', m.role === 'assistant' && m.status === 'done' && !text && !m.reasoning && !m.error && !(m.images || []).length);
   paintImages(wrap, body, m);
 }
@@ -1968,7 +1978,7 @@ function cxDone(reply) { if (reply._cx && reply.timings && reply.timings.prompt_
 async function cxLoadSettings() {
   try { CX.settings = await api('/api/memory/settings'); } catch (_) { return; }
   const sel = $('#cxdef'); if (!sel._built) { sel._built = true; sel.replaceChildren(...[4096, 8192, 16384, 32768, 65536, 131072, 262144].map(n => el('option', { value: String(n) }, fmtK(n) + ' tokens'))); }
-  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress;
+  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress; $('#cxwarm').checked = !!CX.settings.keep_warm;
   if (typeof spRefresh === 'function') spRefresh();
   try {
     const dv = (await api('/api/devices')).devices || [], rows = [];
@@ -1978,6 +1988,7 @@ async function cxLoadSettings() {
 }
 async function cxSave(body) { try { CX.settings = await api('/api/memory/settings', { method: 'PUT', body }); } catch (e) { toast(e.message); } cxLoadSettings(); }
 $('#cxcomp')?.addEventListener('change', (e) => cxSave({ ctx_compress: e.target.checked }));
+$('#cxwarm')?.addEventListener('change', (e) => cxSave({ keep_warm: e.target.checked }));
 $('#cxdef')?.addEventListener('change', (e) => cxSave({ ctx_default: parseInt(e.target.value, 10) }));
 setTimeout(cxLoadSettings, 2500);
 
@@ -2019,7 +2030,11 @@ function waitLabel(m) {
   const el_ = Math.max(0, nowSec() - (m.ts || nowSec()));
   const hit = findMsg(m.id), prev = hit && hit.arr[hit.i - 1];
   if (m.reasoning) return 'Thinking';
-  if (prev && prev.role === 'user' && (prev.images || []).length) return 'Reading images';
+  if (prev && prev.role === 'user' && (prev.images || []).length && el_ > 2) return 'Reading images';
+  const e = m._eta;
+  if (el_ > 3 && e) return e.cold ? 'Waking the model' : (e.tok ? 'Reading the chat' : 'Working');
+  const c = m._cx;
+  if (el_ > 3 && c && c.used) return `Reading about ${fmtK(c.used)} tokens`;
   if (el_ > 4) return 'Loading model';
   return thinking ? 'Thinking' : 'Working';
 }
@@ -2027,7 +2042,8 @@ function tickWait(w) {
   const m = w._m; if (!m) return;
   const lbl = waitLabel(m), s_ = Math.floor(Math.max(0, nowSec() - (m.ts || nowSec())));
   const t = w.firstChild; if (t.textContent !== lbl) t.textContent = lbl;
-  const c = w.lastChild, v = s_ >= 2 ? `${s_}s` : ''; if (c.textContent !== v) c.textContent = v;
+  const usual = m._eta && m._eta.ttft > 2 ? ` of about ${Math.round(m._eta.ttft)}s` : '';
+  const c = w.lastChild, v = s_ >= 2 ? `${s_}s${usual}` : ''; if (c.textContent !== v) c.textContent = v;
 }
 function waitLine(wrap, body, m, on) {
   let w = wrap.querySelector(':scope > .wait');
@@ -2194,6 +2210,25 @@ function renderThread(arrive = 0, keepPos = false) {
   if (typeof cxPaint === 'function') cxPaint();
 }
 /* Safari says only "Load failed" / "Failed to fetch" when a connection drops */
+/* plain-language reasons for a failed reply, with what to do next */
+function friendlyError(raw) {
+  const t = String(raw || '');
+  if (/too long|context (length|window)|maximum context|n_ctx|exceeds/i.test(t)) return { msg: 'This chat is longer than the model can read. Turn on "Compress long chats" in Settings → Context, or start a new chat.' };
+  if (/time ?out|timed out|took too long/i.test(t)) return { msg: 'That computer took too long to answer. It may still be loading the model or be busy.' };
+  if (/no .*(device|computer|model).*(available|online)|unreachable|refused|couldn.?t reach|502|503|504|offline|not connected/i.test(t)) return { msg: "monas couldn't reach that computer. Check that it is on and awake, or pick another model." };
+  if (/connection .*dropped|network/i.test(t)) return { msg: t };
+  if (/401|403|api key|unauthor/i.test(t)) return { msg: 'That computer or service refused the request. Check its key under Settings → Computers.' };
+  if (/429|rate limit|quota|capped/i.test(t)) return { msg: 'That service is limiting requests right now (or its spending cap was reached). Try again in a minute or use a local model.' };
+  return { msg: `That didn't go through: ${t}` };
+}
+/* "Try again": sends the message above this failed reply once more */
+function retryReply(m) {
+  if (busy) { toast('Wait for the current reply to finish'); return; }
+  const hit = findMsg(m.id), prev = hit && hit.arr[hit.i - 1];
+  if (!prev || prev.role !== 'user') return;
+  if ((prev.images || []).length) { toast('Send it again with the pictures from the composer'); return; }
+  $('#input').value = prev.content || ''; send();
+}
 const netError = (e) => e && (e.name === 'TypeError' || /load failed|failed to fetch|network ?error|network connection/i.test(e.message || '')) ? 'The connection to the hub dropped. Check your network and send again.' : (e && e.message) || 'Something went wrong';
 function updateSend() { $('#send').disabled = busy || !($('#input').value.trim() || pending.length); }
 function setBusy(on) { busy = on; $('#stop').hidden = !on; $('#composerwrap').classList.toggle('busy', on); updateSend(); }
@@ -4167,7 +4202,7 @@ async function memDelete(m) {
 }
 $('#memadd').addEventListener('click', async () => {
   const i = $('#memnew'), t = i.value.trim(); if (!t) return;
-  try { const r = await api('/api/memory', { method: 'POST', body: { text: t, rewrite: true } }); i.value = ''; toast(r.status === 'duplicate' ? 'Already saved' : 'Saved'); await memRefresh(); }
+  try { const r = await api('/api/memory', { method: 'POST', body: { text: t, rewrite: true } }); i.value = ''; toast(r.status === 'duplicate' ? 'Already saved (merged with a similar memory)' : 'Saved'); await memRefresh(); }
   catch (e) { toast(e.message); }
 });
 $('#memnew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#memadd').click(); } });
@@ -4187,11 +4222,44 @@ $('#memexpm').addEventListener('click', () => memDownload('markdown'));
 $('#memimp').addEventListener('click', () => $('#memimpfile').click());
 $('#memimpfile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const r = await api('/api/memory/import', { method: 'POST', body: JSON.parse(await f.text()) }); toast(`Added ${r.added}, skipped ${r.duplicates + r.skipped}`); await memRefresh(); }
+  try { const r = await api('/api/memory/import', { method: 'POST', body: JSON.parse(await f.text()) }); toast(`Added ${r.added}. ${r.duplicates ? r.duplicates + ' already saved or too similar to one you have. ' : ''}${r.skipped ? r.skipped + ' skipped.' : ''}`.trim()); await memRefresh(); }
   catch (err) { toast(err instanceof SyntaxError ? 'That file is not valid JSON.' : err.message); }
 });
 /* ---- backups ---- */
 const bkWhen = (t) => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// ---- tidy up: find near-duplicate memories and merge them (the hub keeps a safety copy first)
+async function memDupFind() {
+  const box = $('#memdup'), all = $('#memdupall');
+  box.replaceChildren(el('div', { class: 'help' }, 'Looking…'));
+  try { MEM.dups = await api('/api/memory/duplicates'); } catch (e) { MEM.dups = null; box.replaceChildren(el('div', { class: 'help' }, e.message || 'Could not check')); all.hidden = true; return; }
+  memDupPaint();
+}
+function memDupPaint() {
+  const box = $('#memdup'), all = $('#memdupall'), d = MEM.dups;
+  if (!d) return;
+  if (!d.groups.length) { box.replaceChildren(el('div', { class: 'help' }, 'No duplicates. Everything you have saved says something different.')); all.hidden = true; return; }
+  all.hidden = d.groups.length < 2;
+  box.replaceChildren(...d.groups.map((g) => el('div', { class: 'memitem' },
+    el('div', { class: 'help', style: 'margin:0 0 6px' }, `${g.length} that say nearly the same thing`),
+    ...g.map((m, i) => el('div', { style: 'padding:3px 0;font-size:14px;line-height:1.35' }, (i === 0 ? 'Keep: ' : 'Merge: '), m.text)),
+    el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', { class: 'btn small', type: 'button', onclick: () => memDupMerge([g]) }, 'Merge into one'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => { d.groups = d.groups.filter((x) => x !== g); memDupPaint(); } }, 'Keep both')))));
+}
+async function memDupMerge(groups) {
+  let n = 0;
+  try {
+    for (const g of groups) { const r = await api('/api/memory/merge', { method: 'POST', body: { keep: g[0].id, drop: g.slice(1).map((m) => m.id) } }); n += Number(r.merged || g.length - 1); }
+    toast(`Merged ${n} duplicate${n === 1 ? '' : 's'}. Undo it under Backups.`);
+  } catch (e) { toast(e.message || 'Could not merge'); }
+  await memRefresh(); await memDupFind();
+}
+$('#memdupfind').addEventListener('click', memDupFind);
+$('#memdupall').addEventListener('click', async () => {
+  const gs = (MEM.dups && MEM.dups.groups) || [];
+  if (!gs.length || !await askConfirm('Merge all duplicates?', `This merges ${gs.length} groups, keeping the best wording in each. A backup is taken first, so you can undo it under Backups.`, 'Merge all', false)) return;
+  memDupMerge(gs);
+});
 async function memLoadBackups() { try { MEM.bk = await api('/api/memory/backups'); } catch (_) { MEM.bk = null; } memPaintBackups(); }
 async function memRestore(b) {
   if (!await askConfirm('Restore this backup?', `This replaces your current memories with the ${plural(b.live, 'memory').replace('memorys', 'memories')} from ${bkWhen(b.created)}. A safety copy of what is there now is taken first, so you can come back.`, 'Restore', false)) return;
@@ -4230,7 +4298,7 @@ function openMemorySettings() { showView('settings'); spOpen('memory'); }
 function memNote(replyId, headers) {
   const st = headers.get('X-Monas-Memory'); if (!st) return;
   const ids = (headers.get('X-Monas-Memory-Ids') || '').split(',').filter(Boolean), chats = Number(headers.get('X-Monas-Memory-Chats') || 0);
-  if (st === 'used' && (ids.length || chats)) { memUsed()[replyId] = { ids, chats }; memSaveUsed(); setTimeout(memDecorateAll, 50); }
+  if (st === 'used' && (ids.length || chats)) { memUsed()[replyId] = { ids, chats, n: Number(headers.get('X-Monas-Memory-Count') || ids.length) }; memSaveUsed(); setTimeout(memDecorateAll, 50); }
 }
 function memLine(n, c) { return [n ? plural(n, 'memory').replace('memorys', 'memories') : '', c ? plural(c, 'past chat') : ''].filter(Boolean).join(', '); }
 async function memShowUsed(u, ch) {
@@ -4241,7 +4309,7 @@ async function memShowUsed(u, ch) {
   const lines = el('div', { class: 'memlines' }, ...(rows.length ? rows.map(r => el('div', { class: 'ln' }, el('span', {}, r.text),
     el('button', { class: 'btn small', type: 'button', onclick: (e) => { const x = memExcl(); const k = chKey(ch); x[k] = [...new Set([...(x[k] || []), r.id])].slice(-20); store.set('monas.memx', JSON.stringify(x)); e.target.disabled = true; e.target.textContent = 'Removed'; toast('Left out of this chat from now on'); } }, gone.has(r.id) ? 'Removed' : 'Not here')))
     : [el('div', { class: 'help' }, u.ids.length ? 'Those memories are gone or could not be loaded.' : 'This reply only used lines from your past chats.')]));
-  d.append(el('div', { class: 'grip', 'aria-hidden': 'true' }), el('form', { method: 'dialog' }, el('h3', {}, memLine(u.ids.length, u.chats) + ' used'),
+  d.append(el('div', { class: 'grip', 'aria-hidden': 'true' }), el('form', { method: 'dialog' }, el('h3', {}, memLine(u.n || u.ids.length, u.chats) + ' used' + ((u.n || 0) > u.ids.length ? ` (showing ${u.ids.length})` : '')),
     el('p', {}, 'These were given to the model for this reply, on your own computers. “Not here” leaves one out of this chat from now on.'), lines,
     el('div', { class: 'acts' }, el('button', { class: 'btn fill', type: 'submit' }, 'Done'))));
   d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal ? d.showModal() : d.setAttribute('open', '');
@@ -4276,7 +4344,7 @@ function memDecorate(wrap, m) {
   if (!row) { row = el('div', { class: 'memrow' }); wrap.insertBefore(row, wrap.querySelector(':scope > .rx-row')); }
   row._sig = sig;
   const kids = [];
-  if (u) kids.push(el('button', { class: 'memchip', type: 'button', 'aria-label': 'Memories used for this reply', onclick: () => memShowUsed(u, ch) }, `Used ${memLine(u.ids.length, u.chats)}`));
+  if (u) kids.push(el('button', { class: 'memchip', type: 'button', 'aria-label': 'Memories used for this reply', onclick: () => memShowUsed(u, ch) }, `Used ${memLine(u.n || u.ids.length, u.chats)}`));
   for (const p of props) kids.push(el('div', { class: 'memchip prop' }, el('span', {}, `Remember: ${p.text}`), el('button', { class: 'keep', type: 'button', onclick: () => memDecide(p, 'keep') }, 'Keep'), el('button', { type: 'button', onclick: () => memDecide(p, 'dismiss') }, 'Dismiss')));
   for (const a of autos) kids.push(el('div', { class: 'memchip prop undo' }, el('span', {}, `Saved: ${a.text}`), el('button', { type: 'button', onclick: async () => { try { await api(`/api/memory/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); toast('Undone'); } catch (e) { toast(e.message); } memRefresh(); } }, 'Undo')));
   row.replaceChildren(...kids);

@@ -321,7 +321,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     def note_used(reply_id: str, ids: list, chat_n: int) -> None:
         if not reply_id or not (ids or chat_n) or len(reply_id) > 64:
             return
-        memused[reply_id] = {"ids": [str(i)[:40] for i in ids[:20]], "chats": int(chat_n)}
+        memused[reply_id] = {"ids": [str(i)[:40] for i in ids[:20]], "n": len(ids), "chats": int(chat_n)}
         while len(memused) > 500:
             memused.pop(next(iter(memused)))
         try:
@@ -362,6 +362,19 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 return {"id": sid, "messages": n, "summary": text}
         raise HTTPException(404, "That summary is no longer kept. It is made again when the chat gets long.")
 
+    last_use: dict = {}              # the local model most recently used: {hit, ts, ping}
+    frozen_mem: dict = {}            # conversation -> the memory message it was last given (see prepare_memory)
+    FREEZE_SECONDS = 1500
+
+    def conv_key(messages: list) -> "str | None":
+        """A short fingerprint of how a conversation starts (and of the memory settings), so follow-up messages are
+        recognised as the same chat, and changing a setting starts fresh."""
+        for m in messages:
+            if isinstance(m, dict) and m.get("role") != "system":
+                sig = json.dumps(store.settings, sort_keys=True, default=str)
+                return hashlib.sha256((sig + str(m.get("role")) + rc._content_text(m)[:600]).encode("utf-8", "ignore")).hexdigest()[:20]
+        return None
+
     async def prepare_memory(messages: list, hit: "dict | None", exclude: "set | None" = None,
                              current: "str | None" = None) -> tuple:
         """Recall saved facts (and short snippets from other past chats) for this request.
@@ -370,6 +383,23 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         status: used | none | unavailable | skipped-cloud. Everything goes into ONE system message at the very front,
         for this request only (a copy: it is never stored in chat history, tasks or logs). A non-local route
         never receives it: with a cloud device the injection is skipped."""
+        mode_all = store.settings.get("recall_mode", "all") == "all"
+        key = (conv_key(messages) + "|" + str(current or "")) if mode_all and conv_key(messages) else None
+        fz = frozen_mem.get(key) if key else None
+        if fz and time.time() - fz["ts"] < FREEZE_SECONDS and not (exclude and exclude & set(fz["ids"])):
+            # Same chat, a few minutes later: send the SAME memory text, so the model's prompt cache still matches the
+            # start of the prompt and it only has to read what is new. (A new fact saved meanwhile appears after a pause,
+            # in a new chat, or once something it names is forgotten.)
+            try:
+                live_ids = {f["id"] for f in store.live()}
+            except Exception:
+                live_ids = set()
+            if set(fz["ids"]) <= live_ids:
+                fz["ts"] = time.time()
+                if hit is None or hit["device"].get("cloud"):
+                    return messages, "skipped-cloud", [], None, 0
+                out = rc.inject(messages, fz["content"])
+                return out, "used", list(fz["ids"]), out[0], fz["chats"]
         try:
             live = store.live()
             res = rc.Recall()
@@ -394,7 +424,12 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return messages, "none", [], None, 0
         if hit is None or hit["device"].get("cloud"):
             return messages, "skipped-cloud", [], None, 0
-        out = rc.inject(messages, rc.format_block(res.items, chat_hits))
+        content = rc.format_block(res.items, chat_hits)
+        if key:
+            frozen_mem[key] = {"ts": time.time(), "content": content, "ids": list(res.ids), "chats": len(chat_hits)}
+            while len(frozen_mem) > 60:
+                frozen_mem.pop(next(iter(frozen_mem)))
+        out = rc.inject(messages, content)
         return out, "used", res.ids, out[0], len(chat_hits)
 
     def memory_headers(status: str, ids: list, chat_n: int = 0) -> dict:
@@ -832,6 +867,43 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             job = asyncio.get_running_loop().create_task(updater.watch_health(_status_answers))
             running.add(job)
             job.add_done_callback(running.discard)
+
+    KEEP_WARM_EVERY = 600        # seconds between quiet pings
+    KEEP_WARM_IDLE = 480         # only when the model has sat unused this long
+    KEEP_WARM_WINDOW = 12 * 3600  # stop after half a day with no chat at all
+
+    async def keep_warm_once(now: "float | None" = None) -> bool:
+        """One tiny request (a single token) to the model you used last, so a local server that unloads idle models
+        still has it ready. Off unless the setting is on; never a cloud computer; never while a chat is running."""
+        now = time.time() if now is None else now
+        hit = last_use.get("hit")
+        if not store.settings.get("keep_warm") or not hit:
+            return False
+        idle = now - last_use.get("ts", 0)
+        if idle < KEEP_WARM_IDLE or idle > KEEP_WARM_WINDOW or now - last_use.get("ping", 0) < KEEP_WARM_EVERY:
+            return False
+        last_use["ping"] = now
+        try:
+            await asyncio.wait_for(upstream_for(hit).complete({"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}), timeout=180)
+            return True
+        except Exception:
+            return False
+
+    async def _keep_warm_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await keep_warm_once()
+            except Exception:
+                pass
+
+    @app.on_event("startup")
+    async def _keep_warm_start():
+        job = asyncio.get_running_loop().create_task(_keep_warm_loop())
+        running.add(job)
+        job.add_done_callback(running.discard)
+    app.state.keep_warm_once = keep_warm_once
+    app.state.last_use = last_use
 
     @app.on_event("startup")
     async def _prime_router():
@@ -1422,8 +1494,24 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         b = await json_body(request)
         text = mx.neutralize(b["text"]) if b.get("rewrite") is True and isinstance(b.get("text"), str) else b.get("text")
         kind = b.get("kind") or (infer_kind(text) if b.get("rewrite") is True and isinstance(text, str) else None)
-        rec, st = store.add(text, kind, b.get("topic"), "user", pinned=b.get("pinned") is True)
+        rec, st = store.add(text, kind, b.get("topic"), "user", pinned=b.get("pinned") is True, force=b.get("force") is True)
         return JSONResponse({"memory": rec, "status": st}, status_code=201 if st == "created" else 200)
+
+    @app.get("/api/memory/duplicates")
+    async def mem_duplicates(request: Request):
+        _privileged(request)
+        gs = await asyncio.to_thread(store.duplicate_groups)
+        return {"groups": [[{k: f.get(k) for k in ("id", "text", "kind", "topic", "pinned", "created", "updated")} for f in g] for g in gs[:100]],
+                "extra": sum(len(g) - 1 for g in gs)}
+
+    @app.post("/api/memory/merge")
+    async def mem_merge(request: Request):
+        _privileged(request)
+        b = await json_body(request)
+        keep, drop = b.get("keep"), b.get("drop")
+        if not isinstance(keep, str) or not isinstance(drop, list) or not 1 <= len(drop) <= 50 or not all(isinstance(d, str) for d in drop):
+            raise memstore.MemError("Say which memory to keep and which to fold into it.")
+        return await asyncio.to_thread(store.merge, keep, drop)
 
     @app.get("/api/memory/mine")
     async def mem_mine_status(request: Request):
@@ -1652,6 +1740,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 and not sees_images(hit["device"], hit.get("upstream_model") or "", request.get("model") or ""):
             request["messages"] = drop_old_images(request["messages"])     # picture-free question to a text-only model: old pictures must not block it
         backend = None if synthetic is not None else upstream_for(hit)
+        if synthetic is None and not hit["device"].get("cloud"):
+            last_use.update(hit=hit, ts=time.time())       # for "keep my usual model warm"
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
         if synthetic is None and isinstance(request.get("messages"), list):
