@@ -66,3 +66,11 @@ def test_gather_without_tool_calls_changes_nothing():
 def test_open_page_refusal_is_reported_not_raised():
     text, label = run(wt.run_tool(httpx.AsyncClient(), "open_page", {"url": "http://192.168.0.1/"}, ""))
     assert text.startswith("Could not do that") and label["tool"] == "failed"
+
+
+def test_auto_precheck_picks_web_questions_and_skips_the_rest():
+    yes = ["What's the latest on the Kia K4 recall?", "how much is a Tesla Model 3 right now", "Summarize https://example.org/post",
+           "who won the game last night", "best phone releases in 2026", "is the DMV still open on Saturdays"]
+    no = ["Write a haiku about autumn leaves", "explain how a mutex works", "fix this python function please", "hi", "translate good morning to Russian"]
+    assert all(wt.needs_web(t) for t in yes), [t for t in yes if not wt.needs_web(t)]
+    assert not any(wt.needs_web(t) for t in no), [t for t in no if wt.needs_web(t)]

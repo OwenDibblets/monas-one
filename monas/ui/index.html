@@ -1166,6 +1166,8 @@
       <div class="memsub">Web access</div>
       <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="webon"> Let models search the web</label>
       <p class="help" style="margin-top:0">Adds "Search the web" to the + menu. When it is on for a message, the hub lets the model look things up and read public pages, then answers with what it found. Read only: it never posts, signs in or buys, and it cannot open anything on your home network. The search words leave your network.</p>
+      <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="webauto"> Decide for me (Auto)</label>
+      <p class="help" style="margin-top:0">With this on, you don't need the + switch: when a message looks like it needs the web (news, prices, "latest", a link, a recent year), the model is given the search tools and chooses whether to use them. Other messages skip it, so they stay as fast as before. The + switch still forces it on.</p>
       <label>Your own search server (optional)<input class="field" id="webserx" type="url" placeholder="http://m2-air:8080  (SearXNG)" autocomplete="off"></label>
       <p class="help" style="margin-top:0">Leave empty to use DuckDuckGo. A SearXNG on your M2 Air keeps searches off third-party sites.</p>
       <p class="help">When a chat fills most of the model's context window, the oldest messages are folded into a short summary made by the same model, so it keeps going without forgetting the point. Your saved chat is never changed, and a marker shows where it happened. Off by default.</p>
@@ -2005,7 +2007,7 @@ function cxDone(reply) { if (reply._cx && reply.timings && reply.timings.prompt_
 async function cxLoadSettings() {
   try { CX.settings = await api('/api/memory/settings'); } catch (_) { return; }
   const sel = $('#cxdef'); if (!sel._built) { sel._built = true; sel.replaceChildren(...[4096, 8192, 16384, 32768, 65536, 131072, 262144].map(n => el('option', { value: String(n) }, fmtK(n) + ' tokens'))); }
-  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress; $('#cxwarm').checked = !!CX.settings.keep_warm; $('#webon').checked = !!CX.settings.web_access; if (document.activeElement !== $('#webserx')) $('#webserx').value = CX.settings.web_search_url || ''; renderPlus();
+  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress; $('#cxwarm').checked = !!CX.settings.keep_warm; $('#webon').checked = !!CX.settings.web_access; $('#webauto').checked = !!CX.settings.web_auto; if (document.activeElement !== $('#webserx')) $('#webserx').value = CX.settings.web_search_url || ''; renderPlus();
   if (typeof spRefresh === 'function') spRefresh();
   try {
     const dv = (await api('/api/devices')).devices || [], rows = [];
@@ -2015,6 +2017,7 @@ async function cxLoadSettings() {
 }
 async function cxSave(body) { try { CX.settings = await api('/api/memory/settings', { method: 'PUT', body }); } catch (e) { toast(e.message); } cxLoadSettings(); }
 $('#cxcomp')?.addEventListener('change', (e) => cxSave({ ctx_compress: e.target.checked }));
+$('#webauto')?.addEventListener('change', (e) => cxSave({ web_auto: e.target.checked }));
 $('#webon')?.addEventListener('change', (e) => cxSave({ web_access: e.target.checked }));
 $('#webserx')?.addEventListener('change', (e) => cxSave({ web_search_url: e.target.value.trim() }));
 $('#cxwarm')?.addEventListener('change', (e) => cxSave({ keep_warm: e.target.checked }));

@@ -825,3 +825,26 @@ def test_web_lookup_runs_only_when_allowed_and_asked(tmp_path, monkeypatch):
     r = ask(c, headers=h)
     assert json.loads(r.headers["x-monas-web"]) == [{"tool": "search", "text": "q"}] and seen == ["http://m2:8080"]
     assert c.put("/api/memory/settings", json={"web_search_url": "ftp://x"}).status_code == 400
+
+
+def test_auto_web_only_on_messages_that_look_like_they_need_it(tmp_path, monkeypatch):
+    from monas import webtools
+    c, app, fake = make(tmp_path)
+    link(c)
+    seen = []
+
+    async def fake_gather(backend, messages, searx="", client=None, deadline=90.0):
+        seen.append(1)
+        return [{"tool": "search", "text": "q"}], messages
+    monkeypatch.setattr(webtools, "gather", fake_gather)
+    assert c.put("/api/memory/settings", json={"web_access": True}).status_code == 200
+    ask(c, "what is the latest news about the Kia K4?")
+    assert not seen                                                       # Auto is off
+    assert c.put("/api/memory/settings", json={"web_auto": True}).status_code == 200
+    ask(c, "write a poem about autumn leaves in the garden")
+    assert not seen                                                       # looks like no web is needed
+    r = ask(c, "what is the latest news about the Kia K4?")
+    assert seen == [1] and "x-monas-web" in r.headers
+    ask(c, "what is the latest news about the Kia K4?", headers={"X-Monas-Web": "0"})
+    assert seen == [1]                                                    # a request can opt out
+    assert c.put("/api/memory/settings", json={"web_auto": 1}).status_code == 400

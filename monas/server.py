@@ -1746,7 +1746,9 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         if synthetic is None and not hit["device"].get("cloud"):
             last_use.update(hit=hit, ts=time.time())       # for "keep my usual model warm"
         if synthetic is None and backend is not None and isinstance(request.get("messages"), list) and not request.get("tools") \
-                and flag_true(http.headers.get("x-monas-web", "")) and store.settings.get("web_access") and not hub.is_local_only(channel):
+                and store.settings.get("web_access") and not hub.is_local_only(channel) and not last_turn_has_images(request) \
+                and (flag_true(http.headers.get("x-monas-web", "")) or (store.settings.get("web_auto") and http.headers.get("x-monas-web", "") != "0"
+                                                                           and webtools.needs_web(user_text))):
             try:     # the model looks things up first; the answer is then written with the findings in front of it
                 wsteps, wmsgs = await webtools.gather(backend, request["messages"], store.settings.get("web_search_url") or "", web_client)
                 request["messages"] = wmsgs
