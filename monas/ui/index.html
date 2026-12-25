@@ -265,6 +265,23 @@
   .rnd { width: 56px; height: 56px; flex: none; border: 0; border-radius: 50%; padding: 0; display: grid; place-items: center; cursor: pointer; background: color-mix(in srgb, var(--text) 16%, var(--bg)); color: var(--text); transition: transform var(--d1) var(--out), opacity var(--d2) var(--out), background var(--d2) var(--out); touch-action: manipulation; }
   .rnd svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; display: block; }
   .rnd:active { transform: scale(.93); }
+  /* phone: + and send sit in the bottom corners beside the dock, so the text card keeps just the text, the context dial and the model.
+     While you type (the dock goes up top and the keys are showing) they come back into the card, on the same row as before. */
+  @media (max-width: 819px) {
+    body:not(.kb):not(.typing) #composerwrap #plus, body:not(.kb):not(.typing) #composerwrap #send, body:not(.kb):not(.typing) #composerwrap #stop { position: absolute; bottom: -66px; z-index: 5; }
+    body:not(.kb):not(.typing) #composerwrap #plus { left: 0; }
+    body:not(.kb):not(.typing) #composerwrap #send, body:not(.kb):not(.typing) #composerwrap #stop { right: 0; }
+    body:not(.kb):not(.typing) #composerwrap.busy #send { display: none; }
+    #plusmenu { z-index: 6; }
+  }
+  /* held upright: a phone turned on its side shows a calm cover instead of a squeezed sideways app (iOS gives web apps no way to lock rotation) */
+  #rotguard { display: none; }
+  @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+    #rotguard { position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--bg); color: var(--text); font: 600 16px var(--sans); text-align: center; padding: var(--s4); }
+    #rotguard svg { width: 44px; height: 44px; stroke: currentColor; fill: none; stroke-width: 1.5; }
+    #rotguard small { font: 400 12px var(--mono); letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+  }
+
   #plus svg { transition: transform var(--d2) var(--out); } #plus[aria-expanded="true"] svg { transform: rotate(45deg); }
   #send { background: var(--text); color: var(--bg); }
   #send svg { stroke-width: 2; }
@@ -1191,6 +1208,7 @@
 </div>
 
 <footer id="statusbar"><span id="sbdev"></span></footer>
+<div id="rotguard" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg><span>Turn your phone upright</span><small>monas stays in portrait</small></div>
 <div id="dock">
   <div id="tabs">
     <button data-view="chat" class="on">Chat</button>
@@ -3870,6 +3888,7 @@ $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#
    so the composer rides on the keys while the message list is what shrinks; the document itself never scrolls.
    body.kb (dock away, no home-indicator inset, small composer gap) is set only when the viewport really shrank, and in the
    same frame as the new height, so focusing and blurring do not make the composer jump. */
+try { screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}); } catch (_) {}   // works where the browser allows it (installed Android apps); iOS refuses
 const coarse = matchMedia('(pointer: coarse)');
 const typable = (n) => n && n.matches && n.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=button])');
 const KB = { rest: innerHeight, restW: innerWidth, near: true, open: false, raf: 0 };
