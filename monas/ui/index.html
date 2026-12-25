@@ -73,7 +73,7 @@
   /* views */
   main { flex: 1; min-height: 0; position: relative; }
   .view { display: none; position: absolute; inset: 0; overflow: auto; padding: var(--s2) var(--pr) calc(112px + var(--safe-b)) var(--pl); touch-action: pan-y pinch-zoom; }
-  .view.on { display: block; animation: rise .28s var(--ease); }
+  .view.on { display: block; animation: fadein .2s var(--ease); }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   .view.on.from-r { animation: slide-r .26s var(--ease); }
   .view.on.from-l { animation: slide-l .26s var(--ease); }
@@ -678,10 +678,10 @@
   @keyframes grow { from { transform: scaleY(0); } to { transform: none; } }
   @keyframes bump { 40% { transform: scale(1.35); } }
   @keyframes from-right { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
-  header { animation: down var(--d4) var(--out) both; }
-  #side { animation: fadein var(--d4) var(--out) .06s both; }
-  #statusbar { animation: fadein var(--d4) var(--out) .24s both; }
-  #composerwrap { animation: step var(--d4) var(--out) .18s both; }
+  body.fresh header { animation: down var(--d4) var(--out) both; }
+  body.fresh #side { animation: fadein var(--d4) var(--out) .06s both; }
+  body.fresh #statusbar { animation: fadein var(--d4) var(--out) .24s both; }
+  body.fresh #composerwrap { animation: step var(--d4) var(--out) .18s both; }
   #side.fresh .nav.on::before { transform-origin: top; animation: grow var(--d3) var(--out) both; }
   #side.fresh .ixrow { animation: step var(--d4) var(--out) backwards; }
   #side.fresh .ixrow:nth-child(2) { animation-delay: 50ms; } .ixrow:nth-child(3) { animation-delay: 100ms; } .ixrow:nth-child(4) { animation-delay: 150ms; } .ixrow:nth-child(n+5) { animation-delay: 200ms; }
@@ -689,7 +689,7 @@
   .msg.user.arrive { animation: from-right var(--d3) var(--out) both; }
   .msg.assistant.arrive { animation: fadein var(--d3) var(--out) both, rise var(--d3) var(--out) both; }
   .tag.bump { animation: bump var(--d3) var(--out); }
-  .welcome .tile { animation: step var(--d4) var(--out) both; animation-delay: calc(var(--i, 0) * var(--step) + 420ms); }
+  .welcome.play .tile { animation: step var(--d4) var(--out) both; animation-delay: calc(var(--i, 0) * var(--step) + 420ms); }
   @media (hover: hover) { .tcard:hover { transform: translateY(-2px); } }
   .tcard { transition: border-color var(--d2), transform var(--d2) var(--out); }
   dialog.sheet[open] { animation: rise var(--d3) var(--out); }
@@ -728,30 +728,22 @@
   }
 
   /* entrances: a screen's contents step in one after another. Only while the screen has just opened, so a refresh never replays them. */
-  @keyframes step { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup) > :not(.msg), .view.enter :is(.tcard, .card, .item, .es) { animation: step .5s var(--ease) both; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(2), .view.enter :is(.tcard, .card, .item):nth-child(2) { animation-delay: 50ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(3), .view.enter :is(.tcard, .card, .item):nth-child(3) { animation-delay: 100ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(4), .view.enter :is(.tcard, .card, .item):nth-child(4) { animation-delay: 150ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(5), .view.enter :is(.tcard, .card, .item):nth-child(5) { animation-delay: 200ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(6), .view.enter :is(.tcard, .card, .item):nth-child(6) { animation-delay: 250ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(7), .view.enter :is(.tcard, .card, .item):nth-child(7) { animation-delay: 250ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(8), .view.enter :is(.tcard, .card, .item):nth-child(8) { animation-delay: 250ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(9), .view.enter :is(.tcard, .card, .item):nth-child(9) { animation-delay: 250ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(10), .view.enter :is(.tcard, .card, .item):nth-child(10) { animation-delay: 250ms; }
-  .view.enter :is(.col, #tlist, .twrap, .tgroup, .tcard, .card, .item) > :nth-child(11), .view.enter :is(.tcard, .card, .item):nth-child(11) { animation-delay: 250ms; }
-  .view.enter :is(.tcard, .card) .ring { animation: pop .45s var(--ease) .15s both; }
+  @keyframes step { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .stp { animation: step .38s var(--ease) both; animation-delay: var(--sd, 0ms); }
+  .stp .ring { animation: pop .4s var(--ease) .1s both; }
   @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
   #drawer.enter :is(.nav, .crow, h2, .lockup, .sidehead) { animation: step .45s var(--ease) both; }
   #drawer.enter .lockup { animation-delay: 40ms; }
   #drawer.enter .nav:nth-child(1), #drawer.enter .crow:nth-child(1) { animation-delay: 105ms; } #drawer.enter .nav:nth-child(2), #drawer.enter .crow:nth-child(2) { animation-delay: 150ms; } #drawer.enter .nav:nth-child(3), #drawer.enter .crow:nth-child(3) { animation-delay: 195ms; } #drawer.enter .nav:nth-child(4), #drawer.enter .crow:nth-child(4) { animation-delay: 240ms; } #drawer.enter .nav:nth-child(5), #drawer.enter .crow:nth-child(5) { animation-delay: 285ms; } #drawer.enter .nav:nth-child(6), #drawer.enter .crow:nth-child(6) { animation-delay: 330ms; } #drawer.enter .nav:nth-child(7), #drawer.enter .crow:nth-child(7) { animation-delay: 375ms; } #drawer.enter .nav:nth-child(8), #drawer.enter .crow:nth-child(8) { animation-delay: 420ms; } 
-  .welcome .mark img { animation: markin .8s var(--ease) both; }
+  .welcome.play .mark img { animation: markin .8s var(--ease) both; }
   @keyframes markin { from { opacity: 0; transform: scale(.82) rotate(-8deg); } to { opacity: 1; transform: none; } }
   .welcome .wl { transition: opacity .28s var(--ease), transform .28s var(--ease); }
   .welcome.out .wl { opacity: 0; transform: translateY(-6px); }
-  .welcome .w { display: inline-block; animation: step .55s var(--ease) both; animation-delay: calc(var(--i, 0) * 70ms + 120ms); }
-  .welcome p { margin: 0; animation: step .6s var(--ease) .45s both; }
-  .welcome .wl.rot :is(.w, p) { animation: none; }
+  .welcome .w { display: inline-block; }
+  .welcome.play .w { animation: step .55s var(--ease) both; animation-delay: calc(var(--i, 0) * 70ms + 120ms); }
+  .welcome p { margin: 0; }
+  .welcome.play p { animation: step .6s var(--ease) .45s both; }
+  .welcome.play .wl.rot :is(.w, p) { animation: none; }
   .btn:active, .nav:active, #tabs button:active { transform: scale(.97); }
   #tabs button, .btn { transition-property: background, color, border-color, transform; }
   body.fresh #dock { animation: dockin .55s var(--ease) .1s both; }   /* load only: the dock hides while typing and must not replay this when it returns */
@@ -865,6 +857,7 @@
     #composerwrap.busy .composer::after { width: 100%; transform: none; animation: barpulse 2s ease-in-out infinite !important; }
     .working i::after, .restart i::after { width: 100%; transform: none; animation: barpulse 2s ease-in-out infinite !important; }
     .view.on, .welcome .w { animation: fadein var(--d2) linear both !important; }
+    .stp { animation: none !important; }
   }
   /* ---- notifications card (push block; monas/push.py) ---- */
   .pushsteps { margin: var(--s3) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s3); counter-reset: ps; }
@@ -1418,6 +1411,16 @@ function spHub() {
 }
 $('#spback').addEventListener('click', spHub);
 setInterval(() => { if (activeView() === 'settings' && !spPage) spRefresh(); }, 1500);
+/* a screen's contents step in one after another, once, and only the elements that are there when it opens: anything drawn a moment later
+   (a refresh finishing) simply appears, so nothing plays twice */
+function stepIn(v) {
+  if (!v) return;
+  const els = [...v.querySelectorAll(':is(.col, #tlist, .twrap, .tgroup) > :not(.msg), :is(.tcard, .card, .item, .es)')].filter(e => e.offsetParent && !e.closest('.stp'));
+  els.slice(0, 14).forEach((e, i) => {
+    e.style.setProperty('--sd', Math.min(i, 5) * 40 + 'ms'); e.classList.add('stp');
+    e.addEventListener('animationend', (ev) => { if (ev.target === e) { e.classList.remove('stp'); e.style.removeProperty('--sd'); } }, { once: true });
+  });
+}
 function showView(name, dir) {
   const was = activeView();
   if (!dir && was && was !== name && DOCK.includes(was) && DOCK.includes(name)) dir = DOCK.indexOf(name) > DOCK.indexOf(was) ? 'next' : 'prev';
@@ -1428,7 +1431,7 @@ function showView(name, dir) {
     v.classList.add(dir === 'next' ? 'from-r' : 'from-l');
     setTimeout(() => v.classList.remove('from-r', 'from-l'), 320);
   }
-  if (was !== name) { const v = $('#' + name); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(v._enter); v._enter = setTimeout(() => v.classList.remove('enter'), 900); }
+  if (was !== name && !dir && !reduceMotion.matches) requestAnimationFrame(() => stepIn($('#' + name)));   // swipes slide the whole screen instead; never both
   document.querySelectorAll('#tabs button, #topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   $('#compbtn').classList.toggle('on', name === 'computers'); document.querySelectorAll('#topnav .tn').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   document.body.classList.remove('drawer');
@@ -2251,7 +2254,7 @@ function welcomeNode() {
   const tiles = el('div', { class: 'tiles' },
     need ? tile(need.title.length > 44 ? need.title.slice(0, 43) + '…' : need.title, 'Needs you', () => { showView('tasks'); openTask(need.id); }, 0, 'lead') : tile('Start a task', 'New', () => { showView('tasks'); }, 0, 'lead'),
     tile('Just ask', 'Chat', () => $('#input').focus(), 1));
-  const wrap = el('div', { class: 'welcome dyn' }, welcomeMark(), wl, tiles); wrap.dataset.need = need ? need.id : '';
+  const wrap = el('div', { class: 'welcome dyn play' }, welcomeMark(), wl, tiles); wrap.dataset.need = need ? need.id : ''; setTimeout(() => wrap.classList.remove('play'), 2200);
   const show = (rot) => {
     wl.classList.toggle('rot', !!rot);
     const L = welcomeLines(), [t, sub] = L[n++ % L.length];
