@@ -34,6 +34,7 @@ from .devices import DeviceRegistry, normalize_url
 from . import extract as mx
 from . import ctxwin
 from . import eta as etamod
+from . import webtools
 from . import membackup
 from . import memstore
 from . import recall as rc
@@ -362,6 +363,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 return {"id": sid, "messages": n, "summary": text}
         raise HTTPException(404, "That summary is no longer kept. It is made again when the chat gets long.")
 
+    web_client = httpx.AsyncClient()
     last_use: dict = {}              # the local model most recently used: {hit, ts, ping}
     frozen_mem: dict = {}            # conversation -> the memory message it was last given (see prepare_memory)
     FREEZE_SECONDS = 1500
@@ -599,6 +601,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     async def _batch_stop():
         await batch.shutdown()
         await pushsvc.close()
+        await web_client.aclose()
 
     def _import_ended(job: dict) -> None:       # push block: one call when an import job ends
         try:
@@ -1742,6 +1745,14 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         backend = None if synthetic is not None else upstream_for(hit)
         if synthetic is None and not hit["device"].get("cloud"):
             last_use.update(hit=hit, ts=time.time())       # for "keep my usual model warm"
+        if synthetic is None and backend is not None and isinstance(request.get("messages"), list) and not request.get("tools") \
+                and flag_true(http.headers.get("x-monas-web", "")) and store.settings.get("web_access") and not hub.is_local_only(channel):
+            try:     # the model looks things up first; the answer is then written with the findings in front of it
+                wsteps, wmsgs = await webtools.gather(backend, request["messages"], store.settings.get("web_search_url") or "", web_client)
+                request["messages"] = wmsgs
+                resp_headers["X-Monas-Web"] = json.dumps(wsteps[:8], separators=(",", ":"))
+            except Exception as exc:
+                logs.add("error", f"web lookup failed: {exc.__class__.__name__}")
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
         if synthetic is None and isinstance(request.get("messages"), list):

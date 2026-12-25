@@ -1,0 +1,68 @@
+"""Web access: public-only fetching, page text, search parsing and the model-driven lookup loop."""
+import asyncio
+import json
+import httpx
+from monas import webtools as wt
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def test_private_and_odd_addresses_are_refused():
+    for u in ("http://localhost/x", "http://127.0.0.1/", "http://192.168.1.5/", "http://10.0.0.2/", "http://100.85.33.28:47832/v1",
+              "http://m2.tail1234.ts.net/", "http://printer.local/", "file:///etc/passwd", "http://u:p@example.com/", "http://example.com:8080/",
+              "http://169.254.169.254/latest/meta-data/", "http://[::1]/"):
+        try:
+            run(wt.check_url(u))
+        except wt.WebError:
+            continue
+        raise AssertionError(u)
+
+
+def test_page_text_drops_scripts_and_keeps_words():
+    t, x = wt.page_text("<html><head><title>Hi  there</title></head><body><nav>menu</nav><script>evil()</script><h1>Head</h1><p>Some <b>bold</b> text</p></body></html>")
+    assert t == "Hi there" and "Some bold text" in x and "evil" not in x and "menu" not in x
+
+
+def test_ddg_results_parse_with_redirect_links():
+    mk = ('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa&rut=x">Example <b>A</b></a>'
+          '<a class="result__snippet" href="#">About <b>a</b> thing</a>'
+          '<a class="result__a" href="https://example.net/b">Second</a><a class="result__snippet" href="#">Other</a>')
+    r = wt.parse_ddg(mk)
+    assert r[0] == {"title": "Example A", "url": "https://example.org/a", "snippet": "About a thing"} and r[1]["url"] == "https://example.net/b"
+
+
+class Fake:
+    def __init__(self, calls):
+        self.calls, self.seen = calls, []
+
+    async def complete(self, req):
+        self.seen.append(req)
+        from monas.upstream import Completion
+        return Completion(tool_calls=self.calls.pop(0)) if self.calls else Completion(content="done")
+
+
+def test_gather_runs_the_models_lookups_and_adds_findings_to_the_last_user_message(monkeypatch):
+    async def fake_search(client, q, searx="", n=6):
+        return [{"title": "Result", "url": "https://example.org/r", "snippet": "snip"}]
+    monkeypatch.setattr(wt, "search", fake_search)
+    call = [{"id": "1", "type": "function", "function": {"name": "web_search", "arguments": json.dumps({"query": "kia k4 recall"})}}]
+    f = Fake([call])
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "any recall on my k4?"}]
+    steps, out = run(wt.gather(f, msgs, "", httpx.AsyncClient()))
+    assert steps == [{"tool": "search", "text": "kia k4 recall"}]
+    assert out[0] == msgs[0] and out[-1]["content"].startswith("any recall on my k4?") and "https://example.org/r" in out[-1]["content"]
+    assert msgs[-1]["content"] == "any recall on my k4?"                      # the original is untouched
+    assert f.seen[0]["tools"] and "web_search" in json.dumps(f.seen[0]["tools"]) and f.seen[0]["max_tokens"] == 500
+
+
+def test_gather_without_tool_calls_changes_nothing():
+    msgs = [{"role": "user", "content": "hello"}]
+    steps, out = run(wt.gather(Fake([]), msgs, "", httpx.AsyncClient()))
+    assert steps == [] and out == msgs
+
+
+def test_open_page_refusal_is_reported_not_raised():
+    text, label = run(wt.run_tool(httpx.AsyncClient(), "open_page", {"url": "http://192.168.0.1/"}, ""))
+    assert text.startswith("Could not do that") and label["tool"] == "failed"

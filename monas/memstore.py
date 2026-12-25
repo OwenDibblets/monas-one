@@ -29,7 +29,7 @@ MAX_PENDING = 300
 PENDING_DAYS = 14
 UNDO_SECONDS = 600
 AUTO_MODES = ("off", "ask", "on")
-DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "recall_mode": "all", "recall_tokens": 3000, "ctx_compress": False, "keep_warm": False, "ctx_default": 32768}
+DEFAULT_SETTINGS = {"auto_save": "ask", "memory_model": "", "max_recall": 8, "use_past_chats": True, "embed_device": "", "embed_model": "", "memory_think": True, "recall_mode": "all", "recall_tokens": 3000, "ctx_compress": False, "keep_warm": False, "web_access": False, "web_search_url": "", "ctx_default": 32768}
 
 
 class MemError(Exception):
@@ -331,6 +331,14 @@ class MemoryStore:
                     if not isinstance(val, bool):
                         raise MemError("memory_think must be true or false")
                     out[key] = val
+                elif key == "web_access":
+                    if not isinstance(val, bool):
+                        raise MemError("web_access must be true or false")
+                    out[key] = val
+                elif key == "web_search_url":
+                    if not isinstance(val, str) or len(val) > 300 or (val.strip() and not re.match(r"^https?://[^\s]+$", val.strip())):
+                        raise MemError("web_search_url must be empty or an http(s) address")
+                    out[key] = val.strip()
                 elif key == "keep_warm":
                     if not isinstance(val, bool):
                         raise MemError("keep_warm must be true or false")

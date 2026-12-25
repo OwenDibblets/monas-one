@@ -806,3 +806,22 @@ def test_keep_warm_pings_only_when_on_and_idle_and_local(tmp_path):
     assert asyncio.run(run(t + 1000)) is False                # not again right away
     assert asyncio.run(run(t + 13 * 3600)) is False           # nobody chatted for half a day: stop
     assert c.put("/api/memory/settings", json={"keep_warm": "yes"}).status_code == 400
+
+
+def test_web_lookup_runs_only_when_allowed_and_asked(tmp_path, monkeypatch):
+    from monas import webtools
+    c, app, fake = make(tmp_path)
+    link(c)
+    seen = []
+
+    async def fake_gather(backend, messages, searx="", client=None, deadline=90.0):
+        seen.append(searx)
+        return [{"tool": "search", "text": "q"}], messages
+    monkeypatch.setattr(webtools, "gather", fake_gather)
+    h = {"X-Monas-Web": "1"}
+    assert "x-monas-web" not in ask(c, headers=h).headers and not seen                    # setting off
+    assert c.put("/api/memory/settings", json={"web_access": True, "web_search_url": "http://m2:8080"}).status_code == 200
+    assert "x-monas-web" not in ask(c).headers and not seen                                # not asked for this message
+    r = ask(c, headers=h)
+    assert json.loads(r.headers["x-monas-web"]) == [{"tool": "search", "text": "q"}] and seen == ["http://m2:8080"]
+    assert c.put("/api/memory/settings", json={"web_search_url": "ftp://x"}).status_code == 400

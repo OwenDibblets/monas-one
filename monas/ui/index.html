@@ -867,6 +867,7 @@
   .memseg button { border: 0; border-right: 1px solid var(--line); background: none; color: var(--text); padding: 10px 6px; min-height: var(--tap); font: 700 14px var(--sans); letter-spacing: -.02em; cursor: pointer; }
   .memseg button:last-child { border-right: 0; }
   .memseg button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+  .websrc { font: 400 12px var(--mono); color: var(--muted); margin: 0 0 6px; overflow-wrap: anywhere; }
   .memsub { font: 400 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: var(--s4) 0 var(--s2); }
   .memcard { border: 1px solid var(--line); padding: var(--s3); margin-top: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
   .memcard .t { font-weight: 700; letter-spacing: -.02em; }
@@ -1157,6 +1158,11 @@
       <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxcomp"> Compress long chats</label>
       <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="cxwarm"> Keep my usual model ready</label>
       <p class="help" style="margin-top:0">Every ten minutes while you are away, monas sends one tiny message to the local model you used last, so it is not unloaded and the first reply is not slow. It stops after 12 hours without a chat and never touches a cloud model. Off by default.</p>
+      <div class="memsub">Web access</div>
+      <label class="check" style="text-transform:none;letter-spacing:0;font:400 15px var(--sans);color:var(--text)"><input type="checkbox" id="webon"> Let models search the web</label>
+      <p class="help" style="margin-top:0">Adds "Search the web" to the + menu. When it is on for a message, the hub lets the model look things up and read public pages, then answers with what it found. Read only: it never posts, signs in or buys, and it cannot open anything on your home network. The search words leave your network.</p>
+      <label>Your own search server (optional)<input class="field" id="webserx" type="url" placeholder="http://m2-air:8080  (SearXNG)" autocomplete="off"></label>
+      <p class="help" style="margin-top:0">Leave empty to use DuckDuckGo. A SearXNG on your M2 Air keeps searches off third-party sites.</p>
       <p class="help">When a chat fills most of the model's context window, the oldest messages are folded into a short summary made by the same model, so it keeps going without forgetting the point. Your saved chat is never changed, and a marker shows where it happened. Off by default.</p>
       <div class="mem-grid" style="margin-top:var(--s3)"><label>Window to assume when a model doesn't report one<select id="cxdef" class="field"></select></label></div>
       <div class="memsub" style="margin-top:var(--s4)">Detected windows</div><div id="cxwins" class="help" style="white-space:pre-wrap"></div>
@@ -1596,6 +1602,7 @@ threads = Object.assign(Object.create(null), threads);
 for (const k of Object.keys(threads)) threads[k] = Array.isArray(threads[k]) ? threads[k].filter(m => m && typeof m === 'object') : [];
 const B = { ok: null, jobs: [], timer: 0, seen: null, view: null };   // screenshot import (see the batch section)
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let webOn = store.get('monas.web', '0') === '1';
 let busy = false; let localOnly = store.get('monas.local', '0') === '1'; let thinking = store.get('monas.think', '1') === '1';
 let modelChoice = '';
 const thread = () => (threads[channel] ||= []);
@@ -1616,7 +1623,7 @@ function setFavs(list) { const v = JSON.stringify([...new Set(list)].slice(0, 64
 function chooseModel(id) { modelChoice = id; store.set('monas.model', id); const pick = $('#modelpick'); pick.value = id; if (pick.value !== id) renderChips(); syncModelVal(); syncPref('model', id); }
 function syncModelVal() {
   const ch = chanObj(); const shown = modelChoice || (ch?.model ? `auto · ${ch.model}` : 'auto');
-  const suffix = [effectiveLocal() ? 'Local' : '', thinking ? 'Think' : ''].filter(Boolean).join(' · ');   // what the pill adds after the name, in muted type
+  const suffix = [effectiveLocal() ? 'Local' : '', thinking ? 'Think' : '', webOn && webAvail() ? 'Web' : ''].filter(Boolean).join(' · ');   // what the pill adds after the name, in muted type
   $('#modelval').textContent = shown === 'auto' ? 'Auto' : shown; $('#modelsuf').textContent = suffix;
   $('#modelimg').hidden = !(modelChoice && modelSeesImages(modelChoice));
   $('#modelbtn').setAttribute('aria-label', `Model: ${shown}${suffix ? ', ' + suffix : ''}`);
@@ -1665,6 +1672,8 @@ function openModelSheet() {
 }
 $('#modelbtn').addEventListener('click', openModelSheet);
 function setLocalOnly(on) { localOnly = on; store.set('monas.local', on ? '1' : '0'); syncPref('local', on ? '1' : '0'); renderChips(); }
+function setWeb(on) { webOn = on; store.set('monas.web', on ? '1' : '0'); renderChips(); }
+function webAvail() { return !!(typeof CX !== 'undefined' && CX.settings && CX.settings.web_access); }
 function setThinking(on) { thinking = on; store.set('monas.think', on ? '1' : '0'); syncPref('think', on ? '1' : '0'); renderChips(); }
 /* ---- the plus menu: Local only, Thinking, Upload, Import many screenshots (and Dictate where the browser can). It is a popover, not a dialog, so the keyboard stays up. ---- */
 const PLUS_ICONS = {
@@ -1674,6 +1683,7 @@ const PLUS_ICONS = {
   import: '<rect x="7" y="3" width="14" height="14"/><path d="M3 7v14h14M11 10h6M11 13h4"/>',
   mem: '<path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.7 2.4 4.9.8.8 1.1 1.6 1.1 2.6h5c0-1 .3-1.8 1.1-2.6C16.8 12.700 18 11.200 18 9a6 6 0 0 0-6-6zM9.500 20h5"/><path d="M10 9h4"/>',
   search: '<circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5.500 5.500"/>',
+  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.500 3 14.500 0 18M12 3c-3 3.500-3 14.500 0 18"/>',
   mic: '<rect x="9" y="3" width="6" height="11"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v2"/>',
 };
 const plusRow = (id, icon, label, onclick, toggle) => {
@@ -1686,6 +1696,7 @@ function buildPlus() {
   m.replaceChildren(
     plusRow('pm-local', 'local', 'Local only', () => { if (!$('#pm-local').disabled) setLocalOnly(!localOnly); }, true),
     plusRow('pm-think', 'think', 'Thinking', () => setThinking(!thinking), true),
+    plusRow('pm-web', 'web', 'Search the web', () => setWeb(!webOn), true),
     plusRow('pm-upload', 'upload', 'Upload photos', () => { closePlus(); $('#imgfile').click(); }),
     plusRow('pm-import', 'import', 'Import many screenshots', () => { closePlus(); openImportSheet(); }),
     plusRow('pm-mine', 'mem', 'Remember from this chat', () => { closePlus(); memMineChat(); }),
@@ -1700,6 +1711,7 @@ function renderPlus() {
   const set = (id, checked, text, off) => { const b = $(id); b.setAttribute('aria-checked', String(checked)); b.querySelector('.st').textContent = text; if (off !== undefined) b.disabled = off; };
   set('#pm-local', on, locked ? 'channel' : on ? 'on' : 'off', locked);
   set('#pm-think', thinking, thinking ? 'on' : 'off');
+  { const w = $('#pm-web'); if (w) { w.hidden = !webAvail(); set('#pm-web', webOn && webAvail(), webOn ? 'on' : 'off'); } }
   $('#pm-import').hidden = B.ok === false;
 }
 function openPlus(fromKey) { const m = $('#plusmenu'); renderPlus(); m.hidden = false; $('#plus').setAttribute('aria-expanded', 'true'); if (fromKey) m.querySelector('.prow:not(:disabled)')?.focus(); }
@@ -1925,6 +1937,12 @@ function paint(wrap, body, m) {
   let sl = wrap.querySelector('.stats');
   if (st) { if (!sl) wrap.insertBefore(el('div', { class: 'stats muted' }, st), wrap.querySelector('.rx-row')); else if (sl.textContent !== st) sl.textContent = st; }
   else sl?.remove();
+  { let ws = wrap.querySelector(':scope > .websrc');
+    if (m.web && m.web.length) {
+      if (!ws) { ws = el('div', { class: 'websrc' }); wrap.insertBefore(ws, body); }
+      const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
+      if (ws.textContent !== t) ws.textContent = t;
+    } else ws?.remove(); }
   if (m.error) {
     const f = m.error === NO_VISION ? { msg: NO_VISION } : friendlyError(m.error);
     body.append(el('div', { class: 'err' }, f.msg, ...(m.role === 'assistant' && m.error !== NO_VISION ? [' ', el('button', { class: 'flip go', type: 'button', onclick: () => retryReply(m) }, 'Try again')] : [])));
@@ -1978,7 +1996,7 @@ function cxDone(reply) { if (reply._cx && reply.timings && reply.timings.prompt_
 async function cxLoadSettings() {
   try { CX.settings = await api('/api/memory/settings'); } catch (_) { return; }
   const sel = $('#cxdef'); if (!sel._built) { sel._built = true; sel.replaceChildren(...[4096, 8192, 16384, 32768, 65536, 131072, 262144].map(n => el('option', { value: String(n) }, fmtK(n) + ' tokens'))); }
-  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress; $('#cxwarm').checked = !!CX.settings.keep_warm;
+  sel.value = String(CX.settings.ctx_default); $('#cxcomp').checked = !!CX.settings.ctx_compress; $('#cxwarm').checked = !!CX.settings.keep_warm; $('#webon').checked = !!CX.settings.web_access; if (document.activeElement !== $('#webserx')) $('#webserx').value = CX.settings.web_search_url || ''; renderPlus();
   if (typeof spRefresh === 'function') spRefresh();
   try {
     const dv = (await api('/api/devices')).devices || [], rows = [];
@@ -1988,6 +2006,8 @@ async function cxLoadSettings() {
 }
 async function cxSave(body) { try { CX.settings = await api('/api/memory/settings', { method: 'PUT', body }); } catch (e) { toast(e.message); } cxLoadSettings(); }
 $('#cxcomp')?.addEventListener('change', (e) => cxSave({ ctx_compress: e.target.checked }));
+$('#webon')?.addEventListener('change', (e) => cxSave({ web_access: e.target.checked }));
+$('#webserx')?.addEventListener('change', (e) => cxSave({ web_search_url: e.target.value.trim() }));
 $('#cxwarm')?.addEventListener('change', (e) => cxSave({ keep_warm: e.target.checked }));
 $('#cxdef')?.addEventListener('change', (e) => cxSave({ ctx_default: parseInt(e.target.value, 10) }));
 setTimeout(cxLoadSettings, 2500);
@@ -2031,6 +2051,7 @@ function waitLabel(m) {
   const hit = findMsg(m.id), prev = hit && hit.arr[hit.i - 1];
   if (m.reasoning) return 'Thinking';
   if (prev && prev.role === 'user' && (prev.images || []).length && el_ > 2) return 'Reading images';
+  if (m._web && el_ > 1 && !m._eta && !m._cx) return 'Searching the web';
   const e = m._eta;
   if (el_ > 3 && e) return e.cold ? 'Waking the model' : (e.tok ? 'Reading the chat' : 'Working');
   const c = m._cx;
@@ -2296,6 +2317,7 @@ async function send() {
     const headers = { 'Content-Type': 'application/json' };
     if (channel) headers['X-Monas-Channel'] = channel;
     if (effectiveLocal()) headers['X-Monas-Local-Only'] = 'true';
+    if (webOn && webAvail()) { headers['X-Monas-Web'] = '1'; reply._web = true; }
     if (typeof memExclude === 'function') { const ex = memExclude(sch); if (ex) headers['X-Monas-Memory-Exclude'] = ex; }   // memories you removed for this chat
     headers['X-Monas-Thread'] = encodeURIComponent(chKey(sch)); headers['X-Monas-Thread-Enc'] = '1'; headers['X-Monas-Msg'] = reply.id; headers['X-Monas-After'] = umsg.id;   // the hub keeps writing the reply even if this page is suspended
     if (S.mode === 'on') await Promise.race([flushOutbox(), sleep(shots.length ? 5000 : 2500)]);   // the question reaches the hub before the request does
@@ -2305,6 +2327,7 @@ async function send() {
     answered = true;
     if (typeof memNote === 'function') memNote(reply.id, r.headers);   // which memories this reply used (memory block)
     cxFromHeaders(reply, r.headers);
+    try { const wh = r.headers.get('X-Monas-Web'); if (wh) { reply.web = JSON.parse(wh).filter(x => x && x.tool !== 'failed').slice(0, 8); } } catch (_) {}
     try { const h = r.headers.get('X-Monas-Eta'); if (h) { const e = JSON.parse(h); if (e && e.tps > 0 && e.tok > 0) reply._eta = { ...e, t0: tReq, first: null }; etaLive.add(reply); } } catch (_) {}   // the hub's guess from past replies
     if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw Object.assign(new Error(m), { httpStatus: r.status }); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
