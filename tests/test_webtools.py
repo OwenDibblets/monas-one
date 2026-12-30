@@ -129,3 +129,45 @@ def test_auto_precheck_picks_web_questions_and_skips_the_rest():
     no = ["Write a haiku about autumn leaves", "explain how a mutex works", "fix this python function please", "hi", "translate good morning to Russian"]
     assert all(wt.needs_web(t) for t in yes), [t for t in yes if not wt.needs_web(t)]
     assert not any(wt.needs_web(t) for t in no), [t for t in no if wt.needs_web(t)]
+
+
+def test_text_plan_edge_cases():
+    assert wt._parse_text_plan("NONE") == []
+    assert wt._parse_text_plan("SEARCH: none") == []
+    many = "\n".join(f"SEARCH: q{i}" for i in range(10))
+    assert len(wt._parse_text_plan(many)) == wt.MAX_CALLS_PER_STEP
+    assert wt._parse_text_plan("sure!\nsearch = honda fit price") == ["honda fit price"]
+
+
+def test_stray_search_line_after_real_tool_calls_is_ignored(monkeypatch):
+    seen = []
+    _one_result(monkeypatch, seen)
+
+    class Two(Fake):
+        n = 0
+        async def complete(self, req):
+            from monas.upstream import Completion
+            Two.n += 1
+            if Two.n == 1:
+                return Completion(content="", tool_calls=[{"id": "1", "function": {"name": "web_search", "arguments": '{"query": "first"}'}}])
+            return Completion(content="SEARCH: should not run")
+    run(wt.gather(Two([]), [{"role": "user", "content": "hi"}], "", httpx.AsyncClient()))
+    assert seen == ["first"]
+
+
+def test_owned_client_is_closed_even_when_cancelled(monkeypatch):
+    closed = []
+
+    class C:
+        async def aclose(self):
+            closed.append(1)
+    monkeypatch.setattr(wt.httpx, "AsyncClient", lambda *a, **k: C())
+
+    class Boom(Fake):
+        async def complete(self, req):
+            raise asyncio.CancelledError()
+    try:
+        run(wt.gather(Boom([]), [{"role": "user", "content": "x"}], "", None))
+    except BaseException:
+        pass
+    assert closed

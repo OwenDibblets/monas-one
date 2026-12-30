@@ -859,7 +859,9 @@ def test_model_is_told_it_has_web_when_search_was_not_run(tmp_path):
     ask(c, "write a poem about autumn leaves")
     assert "never tell the user you cannot search" not in last_user()                     # setting off: no note
     assert c.put("/api/memory/settings", json={"web_access": True}).status_code == 200
-    ask(c, "write a poem about autumn leaves")
+    ask(c, "write a poem about autumn leaves", headers={"X-Monas-Thread": "main"})
     assert "never tell the user you cannot search" in last_user()                         # on, but not run for this message
+    ask(c, "write a poem about autumn leaves")
+    assert "never tell the user you cannot search" not in last_user()                     # another app using /v1: left alone
     ask(c, "write a poem about autumn leaves", headers={"X-Monas-Web": "0"})
     assert "never tell the user you cannot search" not in last_user()                     # the message opted out

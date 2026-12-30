@@ -280,8 +280,8 @@
     body:not(.kb):not(.typing) #composerwrap { padding-bottom: calc(var(--s2) + 56px + var(--safe-b)); }
     /* model + dial up in the top bar (moved there by placeCtl) */
     #hdrctl { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-left: auto; }
-    #hdrctl .pillbtn { height: 34px; border-radius: 17px; padding: 0 12px; font-size: 13px; gap: 6px; max-width: 42vw; }
-    #hdrctl #cxmeter { width: 30px; height: 30px; }
+    #hdrctl .pillbtn { height: 40px; border-radius: 20px; padding: 0 12px; font-size: 13px; gap: 6px; max-width: 42vw; }
+    #hdrctl #cxmeter { width: 40px; height: 40px; padding: 5px; }
     #title { flex: 1 1 0; min-width: 0; margin: 0 var(--s2); overflow: hidden; }
     body:not(.v-chat) #hdrctl { visibility: hidden; }
     /* the tab bar: full width, flush to the bottom, three equal tabs */
@@ -963,7 +963,7 @@
   /* ===== 0.7.20 native feel: glass bars, spring press feedback, sheets that rise like iOS ===== */
   :root { --hdr: calc(var(--top) + var(--safe-t)); --hx: 0px; --cwh: 0px; --cbh: 0px;
     --glass: color-mix(in srgb, var(--bg) 58%, transparent); --glass-edge: color-mix(in srgb, var(--text) 13%, transparent);
-    --glass-hi: rgba(255,255,255,.55); --spring: cubic-bezier(.2, 1.35, .4, 1); }
+    --ha: 84%; --hb: 52%; --ma: 88%; --glass-hi: rgba(255,255,255,.55); --spring: cubic-bezier(.2, 1.35, .4, 1); }
   @media (prefers-color-scheme: dark) { :root { --glass: color-mix(in srgb, var(--bg) 52%, transparent); --glass-hi: rgba(255,255,255,.14); } }
   button, .round, .rnd, #dock, header, .sbar, #plusmenu { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   @media (max-width: 819px) {
@@ -972,33 +972,34 @@
     .round:active, .rnd:active, .btn:active, .pillbtn:active, .chip:active, #plusmenu button:active, .prow:active { transform: scale(.94); transition-duration: .07s; }
     #tabs button:active, #compbtn:active { transform: scale(.96); transition-duration: .07s; }
     /* the bars float over the content, which scrolls underneath them */
-    header { position: absolute; top: 0; left: 0; right: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 52%, transparent)); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: inset 0 -1px 0 var(--glass-edge); }
+    header { position: absolute; top: 0; left: 0; right: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) var(--ha), transparent), color-mix(in srgb, var(--bg) var(--hb), transparent)); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: inset 0 -1px 0 var(--glass-edge); }
     header .round { background: color-mix(in srgb, var(--bg) 60%, transparent); border-color: var(--glass-edge); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     #hdrctl .pillbtn { background: var(--glass); border: 1px solid var(--glass-edge); }
     main { position: absolute; inset: 0; }
     .view { padding-top: calc(var(--hdr) + var(--hx) + var(--s2)); }
     body.kb .view, body.typing .view { top: 0; }
+    #tasks { padding-top: 0; } #tlist { padding-top: calc(var(--hdr) + var(--hx) + var(--s2)); } #tdetail { padding-top: calc(var(--hdr) + var(--hx) + var(--s3)); }
     body.kb, body.typing { --hx: 48px; }
     #chat.on { padding-top: 0; }
     #chatbars { position: absolute; left: 0; right: 0; top: calc(var(--hdr) + var(--hx)); z-index: 2; }
-    #chatbars .sbar { background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
+    #chatbars .sbar { background: color-mix(in srgb, var(--bg) var(--ma), transparent); -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
     #log { padding-top: calc(var(--hdr) + var(--hx) + var(--cbh)); padding-bottom: var(--cwh); scroll-padding-bottom: var(--cwh); }
     #composerwrap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; background: linear-gradient(to top, color-mix(in srgb, var(--bg) 70%, transparent), transparent); }
     .composer { background: var(--glass); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: 0 10px 30px rgba(0,0,0,.12), inset 0 1px 0 var(--glass-hi); }
     body:not(.kb):not(.typing) #dock { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border-top-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); }
     body.kb #dock, body.typing #dock { background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); border: 1px solid var(--glass-edge); }
-    #plusmenu { background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--glass-edge); border-radius: 22px; overflow: hidden; -webkit-backdrop-filter: blur(26px) saturate(180%); backdrop-filter: blur(26px) saturate(180%); box-shadow: 0 16px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); animation: popin .4s var(--spring) both; }
+    #plusmenu { background: color-mix(in srgb, var(--bg) var(--ma), transparent); border: 1px solid var(--glass-edge); border-radius: 22px; overflow: hidden; -webkit-backdrop-filter: blur(26px) saturate(180%); backdrop-filter: blur(26px) saturate(180%); box-shadow: 0 16px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); animation: popin .4s var(--spring) both; }
     #plusmenu > * { border-color: var(--glass-edge); }
     @keyframes popin { from { opacity: 0; transform: scale(.86) translateY(8px); } to { opacity: 1; transform: none; } }
     /* sheets: slide up from the bottom with a soft spring, rounded top, frosted */
-    dialog.sheet { border-radius: 28px 28px 0 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); border-color: var(--glass-edge); box-shadow: 0 -10px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); }
+    dialog.sheet { border-radius: 28px 28px 0 0; background: color-mix(in srgb, var(--bg) var(--ma), transparent); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); border-color: var(--glass-edge); box-shadow: 0 -10px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); }
     dialog.sheet[open] { animation: sheetin .5s var(--spring); }
     @keyframes sheetin { from { transform: translateY(42%); opacity: .4; } to { transform: none; opacity: 1; } }
     dialog.sheet .grip::before { width: 36px; height: 5px; border-radius: 3px; opacity: .45; }
     dialog.sheet::backdrop { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
   }
-  @media (prefers-reduced-motion: reduce) { .round, .rnd, .btn, #tabs button, #compbtn { transition: background .15s, color .15s !important; } .round:active, .rnd:active, .btn:active { transform: none !important; } dialog.sheet[open], #plusmenu { animation-duration: .01ms !important; } }
-  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: color-mix(in srgb, var(--bg) 92%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .round, .rnd, .btn, #tabs button, #compbtn { transition: background .15s, color .15s !important; } .round:active, .rnd:active, .btn:active, .pillbtn:active, .chip:active, .prow:active, #plusmenu button:active, #tabs button:active, #compbtn:active { transform: none !important; } .pillbtn, .chip, .prow, .nav, #plusmenu button { transition: background .15s, color .15s !important; } dialog.sheet[open], #plusmenu { animation-duration: .01ms !important; } }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: color-mix(in srgb, var(--bg) 94%, transparent); --ha: 96%; --hb: 94%; --ma: 97%; } }
 </style>
 </head>
 <body>
@@ -1540,8 +1541,9 @@ $('#compbtn').addEventListener('click', () => showView('computers'));
 const haptic = (() => {
   let lab = null;
   return () => { try {
-    if (!lab) { lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true'); lab.style.cssText = 'position:fixed;left:-99px;top:-99px;opacity:0;pointer-events:none'; const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); lab.append(i); document.body.append(lab); }
-    lab.click();
+    if (!lab) { lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true'); lab.style.cssText = 'position:fixed;left:-99px;top:-99px;opacity:0;pointer-events:none'; const i = document.createElement('input'); i.type = 'checkbox'; i.tabIndex = -1; i.setAttribute('switch', ''); lab.append(i); document.body.append(lab); }
+    const a = document.activeElement; lab.click();
+    if (a && a !== document.body && a.focus && document.activeElement !== a) a.focus({ preventScroll: true });
   } catch (e) {} };
 })();
 document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('#send, #tabs button, #compbtn, #plus, #plusmenu button, .round'); if (t && !t.disabled) haptic(); }, true);
@@ -2059,7 +2061,7 @@ function paint(wrap, body, m) {
   { let ws = wrap.querySelector(':scope > .websrc');
     if (m.web && m.web.length) {
       if (!ws) { ws = el('div', { class: 'websrc' }); wrap.insertBefore(ws, body); }
-      const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : x.tool === 'failed' ? 'Search did not work this time' : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
+      const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : x.tool === 'failed' ? (m.web.some(y => y.tool !== 'failed') ? 'One lookup failed' : 'Search did not work this time') : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
       if (ws.textContent !== t) ws.textContent = t;
       if (!ws._tap) {
         ws._tap = true; ws.setAttribute('role', 'button'); ws.tabIndex = 0; ws.style.cursor = 'pointer';
