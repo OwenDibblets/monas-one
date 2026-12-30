@@ -1752,7 +1752,10 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             try:     # the model looks things up first; the answer is then written with the findings in front of it
                 wsteps, wmsgs = await webtools.gather(backend, request["messages"], store.settings.get("web_search_url") or "", web_client)
                 request["messages"] = wmsgs
-                resp_headers["X-Monas-Web"] = json.dumps(wsteps[:8], separators=(",", ":"))
+                packed = json.dumps(wsteps[:8], separators=(",", ":"))
+                if len(packed) > 6000:       # headers stay small: drop the result lists, keep what it did
+                    packed = json.dumps([{k: v for k, v in x.items() if k != "r"} for x in wsteps[:8]], separators=(",", ":"))
+                resp_headers["X-Monas-Web"] = packed
             except Exception as exc:
                 logs.add("error", f"web lookup failed: {exc.__class__.__name__}")
         elif synthetic is None and backend is not None and isinstance(request.get("messages"), list) and not request.get("tools") \

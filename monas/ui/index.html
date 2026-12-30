@@ -799,7 +799,7 @@
   .wait .secs:empty { display: none; }
   .wait { cursor: pointer; -webkit-tap-highlight-color: transparent; } .wait:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
   .actv { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; font: 400 12px/1.5 var(--mono); color: var(--muted); }
-  .actv .st { padding: 1px 0; overflow-wrap: anywhere; } .actv .st.done::before { content: '✓ '; color: #3fae6a; } .actv .st.now::before { content: '… '; color: var(--text); } .actv .st.now { color: var(--text); } .actv .st.time { opacity: .7; }
+  .actv .st { padding: 1px 0; overflow-wrap: anywhere; } .actv .st.done::before { content: '✓ '; color: #3fae6a; } .actv .st.now::before { content: '… '; color: var(--text); } .actv .st.now { color: var(--text); } .actv .st.time { opacity: .7; } .actv .st.hit { padding-left: 16px; white-space: pre-line; font-size: 11px; opacity: .85; }
   .actv pre { margin: 8px 0 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/1.45 var(--mono); background: color-mix(in srgb, var(--text) 5%, var(--bg)); border-radius: 8px; color: var(--muted); }
   .shimmer { color: transparent; background: linear-gradient(90deg, var(--muted) 0 36%, var(--text) 50%, var(--muted) 64% 100%) 100% 0 / 260% 100% no-repeat; -webkit-background-clip: text; background-clip: text; animation: shimmer 2.6s linear infinite; }
   @keyframes shimmer { to { background-position: -60% 0; } }
@@ -2003,6 +2003,12 @@ function paint(wrap, body, m) {
       if (!ws) { ws = el('div', { class: 'websrc' }); wrap.insertBefore(ws, body); }
       const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : x.tool === 'failed' ? 'Search did not work this time' : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
       if (ws.textContent !== t) ws.textContent = t;
+      if (!ws._tap) {
+        ws._tap = true; ws.setAttribute('role', 'button'); ws.tabIndex = 0; ws.style.cursor = 'pointer';
+        const tog = () => { if (ws._p) { ws._p.remove(); ws._p = null; return; } ws._p = el('div', { class: 'actv' }, el('div', { class: 'steps' }, ...actvSteps(ws._m).filter(r => r[0] !== 'now' && r[0] !== 'time').map(([k, x]) => el('div', { class: 'st ' + k }, x)))); ws.after(ws._p); };
+        ws.addEventListener('click', tog); ws.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } });
+      }
+      ws._m = m;
     } else ws?.remove(); }
   if (m.error) {
     const f = m.error === NO_VISION ? { msg: NO_VISION } : friendlyError(m.error);
@@ -2139,7 +2145,10 @@ function actvSteps(m) {
   const u = (typeof memUsed === 'function') && memUsed()[m.id];
   if (u && (u.n || u.chats)) rows.push(['done', `Gave it ${memLine(u.n || u.ids.length, u.chats)}`]);
   if (m._cx && m._cx.used) rows.push(['done', `Sent about ${fmtK(m._cx.used)} tokens of chat${m._cx.max ? ' (window ' + fmtK(m._cx.max) + ')' : ''}${m._cx.folded ? ', earlier messages folded into a summary' : ''}`]);
-  for (const x of (m.web || [])) rows.push(['done', x.tool === 'search' ? `Searched the web: ${x.text}` : x.tool === 'failed' ? 'A web lookup did not work (the answer is from what the model knows)' : `Read a page: ${x.text}`]);
+  for (const x of (m.web || [])) {
+    rows.push(['done', x.tool === 'search' ? `Searched the web: ${x.text}` : x.tool === 'failed' ? `A web lookup did not work${x.why ? ' (' + x.why + ')' : ''}; the answer is from what the model knows` : `Read a page: ${x.text}`]);
+    for (const r of (x.r || [])) rows.push(['hit', `${r.t || r.u}\n${String(r.u || '').replace(/^https?:\/\//, '')}`]);
+  }
   if (m._web && !(m.web || []).length && !m._eta && !m._cx) rows.push(['now', 'Looking things up on the web']);
   const think = (m.reasoning || '').length;
   if (think) rows.push(['now', `Thinking: about ${Math.max(1, Math.round(think / 4))} tokens so far`]);

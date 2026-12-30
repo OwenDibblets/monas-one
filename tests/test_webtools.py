@@ -51,7 +51,7 @@ def test_gather_runs_the_models_lookups_and_adds_findings_to_the_last_user_messa
     f = Fake([call])
     msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "any recall on my k4?"}]
     steps, out = run(wt.gather(f, msgs, "", httpx.AsyncClient()))
-    assert steps == [{"tool": "search", "text": "honda fit recall"}]
+    assert steps == [{"tool": "search", "text": "honda fit recall", "r": [{"t": "Result", "u": "https://example.org/r"}]}]
     assert out[0] == msgs[0] and out[-1]["content"].startswith("any recall on my k4?") and "https://example.org/r" in out[-1]["content"]
     assert msgs[-1]["content"] == "any recall on my k4?"                      # the original is untouched
     assert f.seen[0]["tools"] and "web_search" in json.dumps(f.seen[0]["tools"]) and f.seen[0]["max_tokens"] == 500

@@ -227,16 +227,18 @@ async def run_tool(client, name: str, args: dict, searx: str) -> tuple:
     try:
         if name == "web_search":
             q = str(args.get("query", ""))
-            return _fmt_results(await search(client, q, searx)), {"tool": "search", "text": q[:80]}
+            rows = await search(client, q, searx)
+            seen = [{"t": str(r.get("title", ""))[:70], "u": str(r.get("url", ""))[:110]} for r in rows[:5]]
+            return _fmt_results(rows), {"tool": "search", "text": q[:80], "r": seen}
         if name == "open_page":
             pg = await fetch_page(client, str(args.get("url", "")))
             body = f"{pg['title']}\n{pg['url']}\n\n{pg['text']}" + ("\n[page cut short]" if pg["cut"] else "")
             return body, {"tool": "page", "text": pg["url"][:120]}
         return "Unknown tool.", {"tool": "other", "text": name[:40]}
     except WebError as exc:
-        return f"Could not do that: {exc}.", {"tool": "failed", "text": str(args)[:80]}
+        return f"Could not do that: {exc}.", {"tool": "failed", "text": str(args)[:80], "why": str(exc)[:100]}
     except (httpx.HTTPError, ValueError, OSError) as exc:
-        return f"Could not do that ({exc.__class__.__name__}).", {"tool": "failed", "text": str(args)[:80]}
+        return f"Could not do that ({exc.__class__.__name__}).", {"tool": "failed", "text": str(args)[:80], "why": exc.__class__.__name__}
 
 
 def with_note(messages: list, note: str) -> list:
