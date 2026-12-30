@@ -57,10 +57,65 @@ def test_gather_runs_the_models_lookups_and_adds_findings_to_the_last_user_messa
     assert f.seen[0]["tools"] and "web_search" in json.dumps(f.seen[0]["tools"]) and f.seen[0]["max_tokens"] == 500
 
 
-def test_gather_without_tool_calls_changes_nothing():
-    msgs = [{"role": "user", "content": "hello"}]
+def _one_result(monkeypatch, seen=None):
+    async def fake_search(client, q, searx="", n=6):
+        if seen is not None:
+            seen.append(q)
+        return [{"title": "Result", "url": "https://example.org/r", "snippet": "snip"}]
+    monkeypatch.setattr(wt, "search", fake_search)
+
+
+def test_model_that_makes_no_tool_call_still_gets_the_question_searched(monkeypatch):
+    seen = []
+    _one_result(monkeypatch, seen)
+    msgs = [{"role": "user", "content": "what is the weather in Springfield today"}]
     steps, out = run(wt.gather(Fake([]), msgs, "", httpx.AsyncClient()))
-    assert steps == [] and out == msgs
+    assert seen == ["what is the weather in Springfield today"]
+    assert steps and steps[0]["tool"] == "search" and "https://example.org/r" in out[-1]["content"]
+
+
+def test_model_that_answers_search_in_words_is_understood(monkeypatch):
+    seen = []
+    _one_result(monkeypatch, seen)
+
+    class Words(Fake):
+        async def complete(self, req):
+            from monas.upstream import Completion
+            return Completion(content="SEARCH: honda fit sport price")
+    steps, out = run(wt.gather(Words([]), [{"role": "user", "content": "how much is the k4"}], "", httpx.AsyncClient()))
+    assert seen == ["honda fit sport price"] and "https://example.org/r" in out[-1]["content"]
+
+
+def test_model_that_rejects_tools_falls_back_to_searching_the_question(monkeypatch):
+    seen = []
+    _one_result(monkeypatch, seen)
+
+    class Refuses(Fake):
+        async def complete(self, req):
+            raise RuntimeError("tools not supported")
+    steps, out = run(wt.gather(Refuses([]), [{"role": "user", "content": "latest news on the k4"}], "", httpx.AsyncClient()))
+    assert seen == ["latest news on the k4"] and "https://example.org/r" in out[-1]["content"]
+
+
+def test_failed_search_tells_the_model_it_failed_not_that_it_has_no_web(monkeypatch):
+    async def broken(client, q, searx="", n=6):
+        raise wt.WebError("search answered 403")
+    monkeypatch.setattr(wt, "search", broken)
+    msgs = [{"role": "user", "content": "latest news on the k4"}]
+    steps, out = run(wt.gather(Fake([]), msgs, "", httpx.AsyncClient()))
+    note = out[-1]["content"]
+    assert "did not work" in note and "403" in note and "Do not say you are unable" in note
+    assert steps and steps[0]["tool"] == "failed"
+    assert msgs[-1]["content"] == "latest news on the k4"
+
+
+def test_lite_search_page_parses():
+    page = ("<table><tr><td><a rel=\"nofollow\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa&rut=x\" class='result-link'>Example A</a></td></tr>"
+            "<tr><td class='result-snippet'>About <b>A</b> here</td></tr>"
+            "<tr><td><a rel=\"nofollow\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fb\" class='result-link'>Example B</a></td></tr></table>")
+    rows = wt.parse_ddg_lite(page)
+    assert [r["url"] for r in rows] == ["https://example.org/a", "https://example.org/b"]
+    assert rows[0]["title"] == "Example A" and rows[0]["snippet"] == "About A here"
 
 
 def test_open_page_refusal_is_reported_not_raised():

@@ -848,3 +848,18 @@ def test_auto_web_only_on_messages_that_look_like_they_need_it(tmp_path, monkeyp
     ask(c, "what is the latest news about the Honda Fit?", headers={"X-Monas-Web": "0"})
     assert seen == [1]                                                    # a request can opt out
     assert c.put("/api/memory/settings", json={"web_auto": 1}).status_code == 400
+
+
+def test_model_is_told_it_has_web_when_search_was_not_run(tmp_path):
+    c, app, fake = make(tmp_path)
+    link(c)
+
+    def last_user():
+        return fake.chats()[-1][1]["messages"][-1]["content"]
+    ask(c, "write a poem about autumn leaves")
+    assert "never tell the user you cannot search" not in last_user()                     # setting off: no note
+    assert c.put("/api/memory/settings", json={"web_access": True}).status_code == 200
+    ask(c, "write a poem about autumn leaves")
+    assert "never tell the user you cannot search" in last_user()                         # on, but not run for this message
+    ask(c, "write a poem about autumn leaves", headers={"X-Monas-Web": "0"})
+    assert "never tell the user you cannot search" not in last_user()                     # the message opted out

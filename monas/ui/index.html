@@ -265,15 +265,35 @@
   .rnd { width: 56px; height: 56px; flex: none; border: 0; border-radius: 50%; padding: 0; display: grid; place-items: center; cursor: pointer; background: color-mix(in srgb, var(--text) 16%, var(--bg)); color: var(--text); transition: transform var(--d1) var(--out), opacity var(--d2) var(--out), background var(--d2) var(--out); touch-action: manipulation; }
   .rnd svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; display: block; }
   .rnd:active { transform: scale(.93); }
-  /* phone: + and send sit in the bottom corners beside the dock, so the text card keeps just the text, the context dial and the model.
-     While you type (the dock goes up top and the keys are showing) they come back into the card, on the same row as before. */
+  /* phone (concept C): one slim field with + on the left and send on the right, sitting on a full-width tab bar. The model and the context dial live in the top bar. */
   @media (max-width: 819px) {
-    body:not(.kb):not(.typing) #composerwrap #plus, body:not(.kb):not(.typing) #composerwrap #send, body:not(.kb):not(.typing) #composerwrap #stop { position: absolute; bottom: -66px; z-index: 5; }
-    body:not(.kb):not(.typing) #composerwrap #plus { left: 0; }
-    body:not(.kb):not(.typing) #composerwrap #send, body:not(.kb):not(.typing) #composerwrap #stop { right: 0; }
-    body:not(.kb):not(.typing) #composerwrap.busy #send { display: none; }
+    .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 4px; align-items: end; padding: 4px; border-radius: 26px; }
+    #thumbs { grid-column: 1 / -1; grid-row: 1; }
+    #bar { display: contents; }
+    #bar .sp, #bar #imgfile { display: none; }
+    #plus { grid-column: 1; grid-row: 2; background: none; color: var(--muted); }
+    #plus:active { background: color-mix(in srgb, var(--text) 12%, transparent); }
+    #input { grid-column: 2; grid-row: 2; align-self: center; min-height: 40px; padding: 9px 4px; line-height: 22px; }
+    #send, #stop { grid-column: 3; grid-row: 2; width: 40px; height: 40px; }
+    #composerwrap.busy #send { display: none; }
     #plusmenu { z-index: 6; }
+    body:not(.kb):not(.typing) #composerwrap { padding-bottom: calc(var(--s2) + 56px + var(--safe-b)); }
+    /* model + dial up in the top bar (moved there by placeCtl) */
+    #hdrctl { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-left: auto; }
+    #hdrctl .pillbtn { height: 34px; border-radius: 17px; padding: 0 12px; font-size: 13px; gap: 6px; max-width: 42vw; }
+    #hdrctl #cxmeter { width: 30px; height: 30px; }
+    #title { flex: 1 1 0; min-width: 0; margin: 0 var(--s2); overflow: hidden; }
+    body:not(.v-chat) #hdrctl { visibility: hidden; }
+    /* the tab bar: full width, flush to the bottom, three equal tabs */
+    body:not(.kb):not(.typing) #dock { left: 0; right: 0; bottom: 0; gap: 0; justify-content: stretch; padding-bottom: var(--safe-b); background: var(--bg); border-top: 1px solid var(--line); pointer-events: auto; }
+    body:not(.kb):not(.typing) #tabs { flex: 2 1 0; border: 0; padding: 0; gap: 0; }
+    body:not(.kb):not(.typing) #tabs button { flex: 1 1 0; width: auto; }
+    body:not(.kb):not(.typing) #compbtn { flex: 1 1 0; width: auto; border: 0; }
+    body:not(.kb):not(.typing) #compbtn svg { display: none; }
+    body:not(.kb):not(.typing) #compbtn .cl { display: block; font: 700 14px/1 var(--sans); letter-spacing: -.02em; }
   }
+  #hdrctl, #compbtn .cl { display: none; }
+  @media (max-width: 819px) { #hdrctl { display: flex; } }
   /* held upright: a phone turned on its side shows a calm cover instead of a squeezed sideways app (iOS gives web apps no way to lock rotation) */
   #rotguard { display: none; }
   @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
@@ -950,6 +970,7 @@
   <nav id="topnav" aria-label="Screens"><button class="tn on" data-view="chat">Chat</button><button class="tn" data-view="tasks">Tasks<span class="tag" id="tncount" hidden></span></button><button class="tn" data-view="computers">Computers</button><span id="topline"></span></nav>
   <button class="round" id="menu" aria-label="Channels"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
   <div id="title">Everything</div>
+  <div id="hdrctl"></div>
   <button class="round" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6"/><circle cx="12" cy="12" r="1.6"/><path stroke-width="3" d="M20.00 12.00L22.50 12.00M17.66 17.66L19.42 19.42M12.00 20.00L12.00 22.50M6.34 17.66L4.58 19.42M4.00 12.00L1.50 12.00M6.34 6.34L4.58 4.58M12.00 4.00L12.00 1.50M17.66 6.34L19.42 4.58"/></svg></button>
 </header>
 <div id="app">
@@ -1208,7 +1229,7 @@
     <button data-view="tasks">Tasks<span class="badge" id="tabbadge" aria-label="tasks that need you"></span></button>
     <span id="tabline"></span>
   </div>
-  <button id="compbtn" aria-label="Computers"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/></svg></button>
+  <button id="compbtn" aria-label="Computers"><span class="cl">Computers</span><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/></svg></button>
 </div>
 
 <div id="scrim"></div>
@@ -1467,6 +1488,18 @@ function placeLine() {
 addEventListener('resize', placeLine); document.fonts?.ready.then(placeLine);
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 $('#compbtn').addEventListener('click', () => showView('computers'));
+/* phone: the model pill and the context dial live in the top bar; wide screens keep them in the composer row */
+(function () {
+  const mq = matchMedia('(max-width: 819px)');
+  function placeCtl() {
+    const h = $('#hdrctl'), bar = $('#bar'); if (!h || !bar) return;
+    const dial = $('#cxmeter'), pill = $('#modelbtn'), pick = $('#modelpick');
+    if (mq.matches) { h.append(dial, pill, pick); }
+    else { const f = $('#imgfile'); bar.insertBefore(dial, f); f.after(pill, pick); }
+  }
+  placeCtl(); mq.addEventListener ? mq.addEventListener('change', placeCtl) : mq.addListener(placeCtl);
+})();
+
 $('#gear').addEventListener('click', () => showView('settings'));
 for (const h of [$('#brand'), $('.hmark')]) {
   h.style.cursor = 'pointer';
@@ -1968,7 +2001,7 @@ function paint(wrap, body, m) {
   { let ws = wrap.querySelector(':scope > .websrc');
     if (m.web && m.web.length) {
       if (!ws) { ws = el('div', { class: 'websrc' }); wrap.insertBefore(ws, body); }
-      const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
+      const t = m.web.map(x => x.tool === 'search' ? `Searched: ${x.text}` : x.tool === 'failed' ? 'Search did not work this time' : `Read: ${String(x.text).replace(/^https?:\/\//, '').split('/')[0]}`).join(' · ');
       if (ws.textContent !== t) ws.textContent = t;
     } else ws?.remove(); }
   if (m.error) {
@@ -2106,7 +2139,7 @@ function actvSteps(m) {
   const u = (typeof memUsed === 'function') && memUsed()[m.id];
   if (u && (u.n || u.chats)) rows.push(['done', `Gave it ${memLine(u.n || u.ids.length, u.chats)}`]);
   if (m._cx && m._cx.used) rows.push(['done', `Sent about ${fmtK(m._cx.used)} tokens of chat${m._cx.max ? ' (window ' + fmtK(m._cx.max) + ')' : ''}${m._cx.folded ? ', earlier messages folded into a summary' : ''}`]);
-  for (const x of (m.web || [])) rows.push(['done', x.tool === 'search' ? `Searched the web: ${x.text}` : `Read a page: ${x.text}`]);
+  for (const x of (m.web || [])) rows.push(['done', x.tool === 'search' ? `Searched the web: ${x.text}` : x.tool === 'failed' ? 'A web lookup did not work (the answer is from what the model knows)' : `Read a page: ${x.text}`]);
   if (m._web && !(m.web || []).length && !m._eta && !m._cx) rows.push(['now', 'Looking things up on the web']);
   const think = (m.reasoning || '').length;
   if (think) rows.push(['now', `Thinking: about ${Math.max(1, Math.round(think / 4))} tokens so far`]);
@@ -2395,7 +2428,7 @@ async function send() {
     answered = true;
     if (typeof memNote === 'function') memNote(reply.id, r.headers);   // which memories this reply used (memory block)
     cxFromHeaders(reply, r.headers);
-    try { const wh = r.headers.get('X-Monas-Web'); if (wh) { reply.web = JSON.parse(wh).filter(x => x && x.tool !== 'failed').slice(0, 8); } } catch (_) {}
+    try { const wh = r.headers.get('X-Monas-Web'); if (wh) { reply.web = JSON.parse(wh).filter(x => x && x.tool).slice(0, 8); } } catch (_) {}
     try { const h = r.headers.get('X-Monas-Eta'); if (h) { const e = JSON.parse(h); if (e && e.tps > 0 && e.tok > 0) reply._eta = { ...e, t0: tReq, first: null }; etaLive.add(reply); } } catch (_) {}   // the hub's guess from past replies
     if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error.message; } catch (_) {} throw Object.assign(new Error(m), { httpStatus: r.status }); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';

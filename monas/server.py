@@ -1755,6 +1755,9 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
                 resp_headers["X-Monas-Web"] = json.dumps(wsteps[:8], separators=(",", ":"))
             except Exception as exc:
                 logs.add("error", f"web lookup failed: {exc.__class__.__name__}")
+        elif synthetic is None and backend is not None and isinstance(request.get("messages"), list) and not request.get("tools") \
+                and store.settings.get("web_access") and not hub.is_local_only(channel) and http.headers.get("x-monas-web", "") != "0":
+            request["messages"] = webtools.with_note(request["messages"], webtools.WEB_AVAILABLE_NOTE)     # so it never claims it has no web
         http.state.via = hit["device"]["name"]
         model = request.get("model") or "monas"
         if synthetic is None and isinstance(request.get("messages"), list):
