@@ -60,7 +60,7 @@
   /* top bar */
   header { flex: none; height: calc(var(--top) + var(--safe-t)); padding: var(--safe-t) max(var(--s4), var(--safe-r)) 0 max(var(--s4), var(--safe-l)); display: flex; align-items: center; justify-content: space-between; background: var(--bg); position: relative; z-index: 3; }
   .round { width: var(--tap); height: var(--tap); border: 1px solid var(--line); background: none; color: var(--text); display: grid; place-items: center; cursor: pointer; padding: 0; flex: none; transition: background .15s, color .15s, border-color .15s; }
-  .round svg, .pill svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .round svg, .pill svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .round:active, .pill:active { background: var(--text); color: var(--bg); }
   @media (hover: hover) { .round:hover, .pill:hover { border-color: var(--text); } }
   #title { font-weight: 700; font-size: 18px; letter-spacing: -.02em; max-width: 56vw; min-width: 0; display: flex; align-items: center; gap: var(--s2); white-space: nowrap; }
@@ -106,7 +106,7 @@
   #compbtn::after { content: ""; position: absolute; left: 50%; width: 32px; margin-left: -16px; bottom: 4px; height: 2px; background: var(--gray); transform: scaleX(0); transition: transform .3s var(--ease); }
   #compbtn.on::after { transform: none; }
   body.drawer #compbtn::after { transform: scaleX(0); }
-  #compbtn svg { display: block; width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  #compbtn svg { display: block; width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
   /* rows, lists: hairlines, not boxes */
   .card { background: var(--bg); border: 1px solid var(--line); padding: var(--s4); }
@@ -183,7 +183,7 @@
   .es .btn { margin-top: var(--s3); }
   .es.left { align-items: flex-start; text-align: left; padding: var(--s4) var(--s1); }
   .es.left svg { width: 72px; margin-bottom: var(--s2); }
-  svg .sph { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: miter; }
+  svg .sph { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; }
   svg .sph.solid { fill: var(--text); stroke: none; }
   svg .sph.dash { fill: none; stroke-dasharray: 3 4; }
   svg .ln { fill: var(--text); }
@@ -243,7 +243,7 @@
   .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .thx { position: absolute; top: -1px; right: -1px; width: 22px; height: 22px; padding: 0; border: 1px solid var(--text); background: var(--bg); color: var(--text); display: grid; place-items: center; cursor: pointer; }
   .thx::before { content: ""; position: absolute; inset: -10px; }
-  .thx svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .thx svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .thx:active { background: var(--text); color: var(--bg); }
   .mimgs { font: 400 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 0 4px; line-height: 14px; margin-left: 6px; flex: none; }
   .mimgs { font-style: normal; margin-left: 8px; }
@@ -263,7 +263,7 @@
   #input:focus, #input:focus-visible { outline: 0; }
   #bar .sp { flex: 1; min-width: 0; }
   .rnd { width: 56px; height: 56px; flex: none; border: 0; border-radius: 50%; padding: 0; display: grid; place-items: center; cursor: pointer; background: color-mix(in srgb, var(--text) 16%, var(--bg)); color: var(--text); transition: transform var(--d1) var(--out), opacity var(--d2) var(--out), background var(--d2) var(--out); touch-action: manipulation; }
-  .rnd svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; display: block; }
+  .rnd svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; display: block; }
   .rnd:active { transform: scale(.93); }
   /* phone (concept C): one slim field with + on the left and send on the right, sitting on a full-width tab bar. The model and the context dial live in the top bar. */
   @media (max-width: 819px) {
@@ -324,7 +324,7 @@
   @keyframes menuin { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
   .prow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: 0 var(--s4); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: 700 15px var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; width: 100%; touch-action: manipulation; }
   .prow:first-child { border-top: 0; }
-  .prow svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; flex: none; }
+  .prow svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   .prow .st { margin-left: auto; font: 400 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 0 6px; line-height: 18px; }
   .prow[aria-checked="true"] .st { color: var(--good); border-color: var(--good); background: var(--good-bg); }
   .prow:disabled { opacity: .55; cursor: default; }
@@ -389,7 +389,7 @@
   details.group[open] > summary::before { transform: rotate(45deg); }
   details.group > summary .n { font: 400 12px var(--mono); }
   .tnew { display: flex; align-items: center; gap: var(--s3); padding: 4px var(--s4); background: var(--bg); border: 1px solid var(--line); margin-bottom: var(--s3); transition: border-color .2s; }
-  .tnew svg { width: 16px; height: 16px; stroke: var(--text); fill: none; stroke-width: 1.8; stroke-linecap: square; flex: none; }
+  .tnew svg { width: 16px; height: 16px; stroke: var(--text); fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   .tnew input { flex: 1; border: 0; background: none; padding: 9px 0; min-width: 0; font-size: 16px; min-height: var(--tap); }
   .tnew input:focus-visible, .treply input:focus-visible { outline: 0; }
   .tnew:hover, .tnew:focus-within { border-color: var(--text); }
@@ -482,7 +482,7 @@
   .sprow { display: flex; align-items: center; gap: var(--s4); width: 100%; min-height: 56px; padding: 0 var(--s4); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: 400 16px var(--sans); letter-spacing: -.01em; text-align: left; cursor: pointer; }
   .sprow:first-child { border-top: 0; }
   .sprow:active { background: var(--text); color: var(--bg); }
-  .sprow svg { width: 22px; height: 22px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .sprow svg { width: 22px; height: 22px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .sprow .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sprow .v2 { color: var(--muted); font-size: 15px; white-space: nowrap; }
   .sprow:active .v2 { color: inherit; }
@@ -532,7 +532,7 @@
   .lockup img { height: 26px; width: auto; display: block; }
   .lockup { padding: 13px 0; }
   .nav { display: flex; align-items: center; gap: var(--s3); padding: 9px var(--s3); min-height: 40px; cursor: pointer; font-weight: 700; letter-spacing: -.02em; position: relative; color: var(--muted); border: 1px solid transparent; transition: color .15s, border-color .15s; }
-  .nav svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; flex: none; }
+  .nav svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   @media (hover: hover) { .nav:hover { color: var(--text); border-color: var(--line); } }
   .nav.on { color: var(--text); border-color: var(--line); }
   .nav.on::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 2px; background: var(--text); }
@@ -602,7 +602,7 @@
   .mpick .mtags:empty { display: none; }
   .mpick .mtags .tagimg { border: 1px solid var(--line); padding: 0 4px; line-height: 14px; font-size: 10px; }
   .mstar { flex: none; width: 52px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
-  .mstar svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .mstar svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .mstar.on { color: var(--text); } .mstar.on svg { fill: currentColor; }
   @media (hover: hover) { .mpick:hover, .mstar:hover { background: color-mix(in srgb, var(--text) 6%, transparent); } }
   .mpick:active, .mstar:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
@@ -779,7 +779,7 @@
   .rx-bar { display: inline-flex; border: 1px solid var(--line); background: var(--bg); animation: drop var(--d2, .2s) var(--ease) both; }
   .rx-bar button { appearance: none; background: none; border: 0; border-radius: 0; color: var(--muted); width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; padding: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   .rx-bar button + button { border-left: 1px solid var(--line); }
-  .rx-bar button svg, .rx-badge svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: square; stroke-linejoin: miter; }
+  .rx-bar button svg, .rx-badge svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .rx-bar button[aria-pressed="true"] { color: var(--text); background: var(--line); }
   .rx-bar button[data-r="up"][aria-pressed="true"] { color: var(--good); }
   .rx-bar button[data-r="down"][aria-pressed="true"] { color: var(--bad); }
@@ -959,6 +959,46 @@
   dialog.sheet .memlines .ln { display: flex; gap: var(--s2); align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: var(--s2); }
   dialog.sheet .memlines .ln span { overflow-wrap: anywhere; }
   /* ===== end MEMORY block ===== */
+
+  /* ===== 0.7.20 native feel: glass bars, spring press feedback, sheets that rise like iOS ===== */
+  :root { --hdr: calc(var(--top) + var(--safe-t)); --hx: 0px; --cwh: 0px; --cbh: 0px;
+    --glass: color-mix(in srgb, var(--bg) 58%, transparent); --glass-edge: color-mix(in srgb, var(--text) 13%, transparent);
+    --glass-hi: rgba(255,255,255,.55); --spring: cubic-bezier(.2, 1.35, .4, 1); }
+  @media (prefers-color-scheme: dark) { :root { --glass: color-mix(in srgb, var(--bg) 52%, transparent); --glass-hi: rgba(255,255,255,.14); } }
+  button, .round, .rnd, #dock, header, .sbar, #plusmenu { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  @media (max-width: 819px) {
+    /* press: a quick shrink, then a spring back */
+    .round, .rnd, .btn, .pillbtn, .chip, #tabs button, #compbtn, #plusmenu button, .prow, .nav { transition: transform .38s var(--spring), background .15s, color .15s, border-color .15s; }
+    .round:active, .rnd:active, .btn:active, .pillbtn:active, .chip:active, #plusmenu button:active, .prow:active { transform: scale(.94); transition-duration: .07s; }
+    #tabs button:active, #compbtn:active { transform: scale(.96); transition-duration: .07s; }
+    /* the bars float over the content, which scrolls underneath them */
+    header { position: absolute; top: 0; left: 0; right: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 52%, transparent)); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: inset 0 -1px 0 var(--glass-edge); }
+    header .round { background: color-mix(in srgb, var(--bg) 60%, transparent); border-color: var(--glass-edge); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+    #hdrctl .pillbtn { background: var(--glass); border: 1px solid var(--glass-edge); }
+    main { position: absolute; inset: 0; }
+    .view { padding-top: calc(var(--hdr) + var(--hx) + var(--s2)); }
+    body.kb .view, body.typing .view { top: 0; }
+    body.kb, body.typing { --hx: 48px; }
+    #chat.on { padding-top: 0; }
+    #chatbars { position: absolute; left: 0; right: 0; top: calc(var(--hdr) + var(--hx)); z-index: 2; }
+    #chatbars .sbar { background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
+    #log { padding-top: calc(var(--hdr) + var(--hx) + var(--cbh)); padding-bottom: var(--cwh); scroll-padding-bottom: var(--cwh); }
+    #composerwrap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; background: linear-gradient(to top, color-mix(in srgb, var(--bg) 70%, transparent), transparent); }
+    .composer { background: var(--glass); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: 0 10px 30px rgba(0,0,0,.12), inset 0 1px 0 var(--glass-hi); }
+    body:not(.kb):not(.typing) #dock { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border-top-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); }
+    body.kb #dock, body.typing #dock { background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); border: 1px solid var(--glass-edge); }
+    #plusmenu { background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--glass-edge); border-radius: 22px; overflow: hidden; -webkit-backdrop-filter: blur(26px) saturate(180%); backdrop-filter: blur(26px) saturate(180%); box-shadow: 0 16px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); animation: popin .4s var(--spring) both; }
+    #plusmenu > * { border-color: var(--glass-edge); }
+    @keyframes popin { from { opacity: 0; transform: scale(.86) translateY(8px); } to { opacity: 1; transform: none; } }
+    /* sheets: slide up from the bottom with a soft spring, rounded top, frosted */
+    dialog.sheet { border-radius: 28px 28px 0 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); border-color: var(--glass-edge); box-shadow: 0 -10px 40px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi); }
+    dialog.sheet[open] { animation: sheetin .5s var(--spring); }
+    @keyframes sheetin { from { transform: translateY(42%); opacity: .4; } to { transform: none; opacity: 1; } }
+    dialog.sheet .grip::before { width: 36px; height: 5px; border-radius: 3px; opacity: .45; }
+    dialog.sheet::backdrop { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .round, .rnd, .btn, #tabs button, #compbtn { transition: background .15s, color .15s !important; } .round:active, .rnd:active, .btn:active { transform: none !important; } dialog.sheet[open], #plusmenu { animation-duration: .01ms !important; } }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: color-mix(in srgb, var(--bg) 92%, transparent); } }
 </style>
 </head>
 <body>
@@ -1488,6 +1528,24 @@ function placeLine() {
 addEventListener('resize', placeLine); document.fonts?.ready.then(placeLine);
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 $('#compbtn').addEventListener('click', () => showView('computers'));
+/* phone: the bars float over the chat, so the chat leaves room for them (measured, not guessed) */
+(function () {
+  const root = document.documentElement.style, cw = $('#composerwrap'), cb = $('#chatbars');
+  const set = () => { root.setProperty('--cwh', (cw ? cw.offsetHeight : 0) + 'px'); root.setProperty('--cbh', (cb ? [...cb.children].reduce((a, c) => a + (c.hidden ? 0 : c.offsetHeight), 0) : 0) + 'px'); };
+  if (window.ResizeObserver) { const ro = new ResizeObserver(set); cw && ro.observe(cw); cb && [...cb.children].forEach(c => ro.observe(c)); }
+  new MutationObserver(set).observe(cb || document.body, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+  addEventListener('resize', set); set();
+})();
+/* a light tap, the way iOS controls feel: Safari lets a hidden switch input buzz the phone when it is toggled */
+const haptic = (() => {
+  let lab = null;
+  return () => { try {
+    if (!lab) { lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true'); lab.style.cssText = 'position:fixed;left:-99px;top:-99px;opacity:0;pointer-events:none'; const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); lab.append(i); document.body.append(lab); }
+    lab.click();
+  } catch (e) {} };
+})();
+document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('#send, #tabs button, #compbtn, #plus, #plusmenu button, .round'); if (t && !t.disabled) haptic(); }, true);
+
 /* phone: the model pill and the context dial live in the top bar; wide screens keep them in the composer row */
 (function () {
   const mq = matchMedia('(max-width: 819px)');
