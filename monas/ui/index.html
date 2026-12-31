@@ -1023,7 +1023,7 @@
     #drawer { border-radius: 0 28px 28px 0; }
     /* header: no bar, just buttons floating over the page */
     header { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; pointer-events: none; padding-top: calc(var(--safe-t) + 4px); }
-    header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: calc(var(--hdr) + 22px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 97%, transparent) 55%, transparent); pointer-events: none; }
+    header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: calc(var(--hdr) + 12px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 97%, transparent) calc(100% - 28px), transparent); pointer-events: none; }
     header > * { pointer-events: auto; }
     header #menu, header #gear { width: 48px; height: 48px; border-radius: 50%; background: color-mix(in srgb, var(--bg) 80%, transparent); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); }
     #hdrctl { background: color-mix(in srgb, var(--bg) 80%, transparent); border: 1px solid var(--glass-edge); border-radius: 26px; padding: 3px 4px 3px 8px; gap: 2px; -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); margin-right: var(--s2); height: 48px; }
@@ -1890,11 +1890,23 @@ function openPlus(fromKey) { const m = $('#plusmenu'); renderPlus(); m.hidden = 
 function closePlus() { const m = $('#plusmenu'); if (m.hidden) return; m.hidden = true; $('#plus').setAttribute('aria-expanded', 'false'); }
 const keepFocus = (e) => { if (document.activeElement === $('#input')) e.preventDefault(); };   // taps on the bar never take the keyboard away
 
-function renderBody(text) {
+/* **bold** in replies. Left as typed: inline `code`, stars inside words or sums (2**10), and path patterns (src/ ** /). No lookbehind: older iPhones cannot parse it. */
+const BOLD = /(^|[^\w*\/])\*\*(?![\s*\/])([^\n]*?[^\s*\/])\*\*(?![\w*\/])/g;
+function inline(frag, part, md) {
+  let at = 0;
+  // code spans are blanked (same length) before looking, so a match can never start or end inside one
+  if (md) for (const m of part.replace(/`[^`\n]*`/g, c => '\u0001'.repeat(c.length)).matchAll(BOLD)) {
+    const start = m.index + m[1].length, end = m.index + m[0].length;
+    if (start > at) frag.append(document.createTextNode(part.slice(at, start)));
+    frag.append(el('strong', {}, part.slice(start + 2, end - 2))); at = end;
+  }
+  if (at < part.length) frag.append(document.createTextNode(part.slice(at)));
+}
+function renderBody(text, md) {
   const frag = document.createDocumentFragment();
   text.split(/```/).forEach((part, i) => {
     if (i % 2) frag.append(el('pre', {}, part.replace(/^[^\n]*\n/, '')));
-    else if (part) frag.append(document.createTextNode(part));
+    else inline(frag, part, md);
   });
   return frag;
 }
@@ -2101,7 +2113,8 @@ function paint(wrap, body, m) {
   if (body._txt !== text) {
     body._txt = text;
     const first = body.firstChild;
-    if (text.includes('```')) body.replaceChildren(renderBody(text));
+    const md = m.role === 'assistant' && text.includes('**');   // your own messages stay exactly as typed
+    if (md || text.includes('```')) body.replaceChildren(renderBody(text, md));
     else if (first && first.nodeType === 3 && !first.nextSibling) first.data = text;
     else body.replaceChildren(text ? document.createTextNode(text) : '');
   }
@@ -2528,7 +2541,10 @@ async function send() {
   const uwrap = wrap.previousElementSibling;
   const placeSent = () => { /* one scroll when you send: your message goes to the top area (the end, if the chat is short). The reply then grows below it and you scroll yourself. */
     const lg = $('#log'), tb = $('#thread'); tb.style.paddingBottom = '';
-    const want = Math.max(0, lg.scrollTop + uwrap.getBoundingClientRect().top - lg.getBoundingClientRect().top - 12);
+    const phone = matchMedia('(max-width: 819px)').matches;   // phone: the log runs under the floating buttons and their fade, so stop below both
+    const under = phone ? (parseFloat(getComputedStyle(lg).paddingTop) || 0) + 12 : 12;
+    const rising = phone ? new DOMMatrixReadOnly(getComputedStyle(uwrap).transform).m42 : 0;   // a new message is still sliding up into place: measure where it will land
+    const want = Math.max(0, lg.scrollTop + uwrap.getBoundingClientRect().top - rising - lg.getBoundingClientRect().top - under);
     let slack = Math.max(120, Math.ceil(want + lg.clientHeight - lg.scrollHeight) + 48);   // room needed under the question so it can sit at the top while the reply is still empty, plus a little: the Thinking line is taller than the first line of text and a shorter thread would pull the scroll up
     if (slack > 0) tb.style.paddingBottom = slack + 'px';
     lg.scrollTo({ top: want, behavior: 'instant' });
