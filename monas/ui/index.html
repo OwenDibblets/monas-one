@@ -1003,14 +1003,18 @@
 
   /* ===== 0.7.21 Claude-iOS-like layout: floating round buttons, no bars, screens in the side menu ===== */
   #dnav { display: none; }
-  .acts-row { display: flex; gap: 2px; margin: 6px -8px 0; }
+  .acts-row { display: none; gap: 2px; margin: 6px -8px 0; }
+  .acts-row button[data-a=retry] { display: none; }
+  .acts-row button[data-a=flag][aria-pressed="true"] { color: var(--text); }
   .acts-row button { appearance: none; background: none; border: 0; border-radius: 50%; width: 40px; height: 40px; display: grid; place-items: center; color: var(--muted); cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
   .acts-row button svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .acts-row button[aria-pressed="true"] { color: var(--text); }
   .acts-row button[data-a=up][aria-pressed="true"] { color: var(--good); } .acts-row button[data-a=down][aria-pressed="true"] { color: var(--bad); }
-  .msg.assistant .rx-badge { display: none; }
   @media (max-width: 819px) {
     #dock { display: none !important; }
+    .acts-row { display: flex; } .msg.assistant .rx-badge { display: none; }
+    .msg.assistant:last-child .acts-row button[data-a=retry] { display: grid; }
+    .msg.live .acts-row, .msg:has(.err) .acts-row { display: none; }
     body.kb, body.typing { --hx: 0px; }
     #dnav { display: flex; flex-direction: column; gap: 2px; margin: var(--s3) 0 var(--s4); }
     #dnav button { appearance: none; border: 0; background: none; color: var(--text); display: flex; align-items: center; gap: 14px; height: 48px; padding: 0 14px; border-radius: 16px; font: 600 17px var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; }
@@ -1019,10 +1023,10 @@
     #drawer { border-radius: 0 28px 28px 0; }
     /* header: no bar, just buttons floating over the page */
     header { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; pointer-events: none; padding-top: calc(var(--safe-t) + 4px); }
-    header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: calc(var(--hdr) + 22px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 92%, transparent) 40%, transparent); pointer-events: none; }
+    header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: calc(var(--hdr) + 22px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 97%, transparent) 55%, transparent); pointer-events: none; }
     header > * { pointer-events: auto; }
-    header #menu, header #gear { width: 48px; height: 48px; border-radius: 50%; background: var(--glass); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); }
-    #hdrctl { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 26px; padding: 3px 4px 3px 8px; gap: 2px; -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); margin-right: var(--s2); height: 48px; }
+    header #menu, header #gear { width: 48px; height: 48px; border-radius: 50%; background: color-mix(in srgb, var(--bg) 80%, transparent); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); }
+    #hdrctl { background: color-mix(in srgb, var(--bg) 80%, transparent); border: 1px solid var(--glass-edge); border-radius: 26px; padding: 3px 4px 3px 8px; gap: 2px; -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); margin-right: var(--s2); height: 48px; }
     #hdrctl .pillbtn { background: none; border: 0; height: 40px; }
     /* messages: your words in a soft rounded bubble, the reply as plain text */
     #log .msg.user .body, .msg.user .body { background: color-mix(in srgb, var(--text) 11%, var(--bg)); color: var(--text); border: 0; border-radius: 22px; padding: 11px 17px; font-size: 17px; }
@@ -2337,8 +2341,9 @@ function attachReactions(wrap, m) {
       mk('copy', 'Copy', '<svg viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.2"/><path d="M15.5 8.5V6.7A2.2 2.2 0 0 0 13.3 4.5H6.7A2.2 2.2 0 0 0 4.5 6.7v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8"/></svg>', () => { navigator.clipboard?.writeText(m.content || '').then(() => toast('Copied'), () => toast('Could not copy')); }),
       mk('up', 'Good', RX.up[1], () => set('up')),
       mk('down', 'Bad', RX.down[1], () => set('down')));
-    if (!wrap.nextElementSibling) acts.append(mk('retry', 'Try again', '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9"/></svg>', () => retryReply(m)));
-    acts.querySelectorAll('[data-a=up],[data-a=down]').forEach(b => b.setAttribute('aria-pressed', String(m.react === b.dataset.a)));
+    acts.append(mk('flag', 'Flag', RX.flag[1], () => set('flag')));
+    acts.append(mk('retry', 'Try again', '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9"/></svg>', () => retryReply(m)));
+    acts.querySelectorAll('[data-a=up],[data-a=down],[data-a=flag]').forEach(b => b.setAttribute('aria-pressed', String(m.react === b.dataset.a)));
     wrap.insertBefore(acts, row);
   }
   let bar = null, badge = null;
@@ -2357,7 +2362,7 @@ function attachReactions(wrap, m) {
     if (m.id && syncOn()) syncPatch(chOf(m), m.id, { react: m.react || null });
     drawBadge(true);
     bar?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === m.react)));
-    acts?.querySelectorAll('[data-a=up],[data-a=down]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === m.react)));
+    acts?.querySelectorAll('[data-a=up],[data-a=down],[data-a=flag]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === m.react)));
     document.dispatchEvent(new CustomEvent('monas:react', { detail: { message: m, react: m.react || null } }));
   };
   const open = () => {
@@ -3993,7 +3998,7 @@ $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#
         const v = velocityFor(m), shown = Math.max(-m.W, Math.min(0, m.base + dx)) + m.W;   // px of drawer showing
         const open = m.kind === 'edge' ? (shown > COMMIT * m.W || v > FLICK) : !(m.W - shown > COMMIT * m.W || v < -FLICK);
         settleDrawer(!cancelled && open);
-        if (m.kind === 'drawer' && !cancelled && !open && activeView() !== 'chat') showView('chat', 'prev');   // closing the menu by swipe lands on home
+           // closing the menu by swipe lands on home
       }
       return;
     }
