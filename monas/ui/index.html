@@ -277,7 +277,7 @@
     #send, #stop { grid-column: 3; grid-row: 2; width: 40px; height: 40px; }
     #composerwrap.busy #send { display: none; }
     #plusmenu { z-index: 6; }
-    body:not(.kb):not(.typing) #composerwrap { padding-bottom: calc(var(--s2) + 56px + var(--safe-b)); }
+    body:not(.kb):not(.typing) #composerwrap { padding-bottom: calc(var(--s2) + var(--safe-b)); }
     /* model + dial up in the top bar (moved there by placeCtl) */
     #hdrctl { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-left: auto; }
     #hdrctl .pillbtn { height: 40px; border-radius: 20px; padding: 0 12px; font-size: 13px; gap: 6px; max-width: 42vw; }
@@ -1000,6 +1000,40 @@
   }
   @media (prefers-reduced-motion: reduce) { .round, .rnd, .btn, #tabs button, #compbtn { transition: background .15s, color .15s !important; } .round:active, .rnd:active, .btn:active, .pillbtn:active, .chip:active, .prow:active, #plusmenu button:active, #tabs button:active, #compbtn:active { transform: none !important; } .pillbtn, .chip, .prow, .nav, #plusmenu button { transition: background .15s, color .15s !important; } dialog.sheet[open], #plusmenu { animation-duration: .01ms !important; } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass: color-mix(in srgb, var(--bg) 94%, transparent); --ha: 96%; --hb: 94%; --ma: 97%; } }
+
+  /* ===== 0.7.21 Claude-iOS-like layout: floating round buttons, no bars, screens in the side menu ===== */
+  #dnav { display: none; }
+  .acts-row { display: flex; gap: 2px; margin: 6px -8px 0; }
+  .acts-row button { appearance: none; background: none; border: 0; border-radius: 50%; width: 40px; height: 40px; display: grid; place-items: center; color: var(--muted); cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
+  .acts-row button svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .acts-row button[aria-pressed="true"] { color: var(--text); }
+  .acts-row button[data-a=up][aria-pressed="true"] { color: var(--good); } .acts-row button[data-a=down][aria-pressed="true"] { color: var(--bad); }
+  .msg.assistant .rx-badge { display: none; }
+  @media (max-width: 819px) {
+    #dock { display: none !important; }
+    body.kb, body.typing { --hx: 0px; }
+    #dnav { display: flex; flex-direction: column; gap: 2px; margin: var(--s3) 0 var(--s4); }
+    #dnav button { appearance: none; border: 0; background: none; color: var(--text); display: flex; align-items: center; gap: 14px; height: 48px; padding: 0 14px; border-radius: 16px; font: 600 17px var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; }
+    #dnav button svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    #dnav button.on { background: color-mix(in srgb, var(--text) 10%, transparent); }
+    #drawer { border-radius: 0 28px 28px 0; }
+    /* header: no bar, just buttons floating over the page */
+    header { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; pointer-events: none; padding-top: calc(var(--safe-t) + 4px); }
+    header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: calc(var(--hdr) + 22px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 92%, transparent) 40%, transparent); pointer-events: none; }
+    header > * { pointer-events: auto; }
+    header #menu, header #gear { width: 48px; height: 48px; border-radius: 50%; background: var(--glass); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); }
+    #hdrctl { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 26px; padding: 3px 4px 3px 8px; gap: 2px; -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-hi); margin-right: var(--s2); height: 48px; }
+    #hdrctl .pillbtn { background: none; border: 0; height: 40px; }
+    /* messages: your words in a soft rounded bubble, the reply as plain text */
+    #log .msg.user .body, .msg.user .body { background: color-mix(in srgb, var(--text) 11%, var(--bg)); color: var(--text); border: 0; border-radius: 22px; padding: 11px 17px; font-size: 17px; }
+    #log .msg.user { max-width: 86%; }
+    /* the field: a roomy glass pill with round buttons */
+    .composer { border-radius: 30px; padding: 5px; }
+    #plus { width: 44px; height: 44px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+    #send, #stop { width: 44px; height: 44px; }
+    #input { min-height: 44px; padding: 11px 6px; }
+    .view:not(#chat) { padding-bottom: calc(var(--s4) + var(--safe-b)); }
+  }
 </style>
 </head>
 <body>
@@ -1276,6 +1310,11 @@
 <div id="scrim"></div>
 <aside id="drawer">
   <picture class="lockup"><source media="(prefers-color-scheme: dark)" srcset="/ui/brand/lockup-applied-white.svg"><img src="/ui/brand/lockup-applied-black.svg" alt="monas applied"></picture>
+  <nav id="dnav" aria-label="Screens">
+    <button type="button" data-view="chat"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5z"/></svg><span>Chat</span></button>
+    <button type="button" data-view="tasks"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M3.5 6l1.2 1.2L6.8 5M3.5 12l1.2 1.2L6.8 11M3.5 18l1.2 1.2L6.8 17"/></svg><span>Tasks</span></button>
+    <button type="button" data-view="computers"><svg viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="10.5" rx="1.8"/><path d="M2.5 19h19"/></svg><span>Computers</span></button>
+  </nav>
   <div class="chsearch"><input class="field" type="search" id="dsearch" placeholder="Search chats" aria-label="Search chats" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><div class="msres" id="dres" aria-live="polite"></div></div>
   <h2>Channels</h2>
   <div id="chanlist"></div>
@@ -1529,6 +1568,14 @@ function placeLine() {
 addEventListener('resize', placeLine); document.fonts?.ready.then(placeLine);
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 $('#compbtn').addEventListener('click', () => showView('computers'));
+/* side menu: the screens live here on the phone (the bottom tab bar is gone) */
+(function () {
+  const nav = $('#dnav'); if (!nav) return;
+  const paint = () => { const cur = (document.querySelector('.view.on') || {}).id || 'chat'; nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.view === cur)); };
+  nav.addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (!b) return; document.body.classList.remove('drawer'); showView(b.dataset.view); setTimeout(paint, 60); });
+  new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] }); paint();
+})();
+
 /* phone: the bars float over the chat, so the chat leaves room for them (measured, not guessed) */
 (function () {
   const root = document.documentElement.style, cw = $('#composerwrap'), cb = $('#chatbars');
@@ -2282,6 +2329,18 @@ function attachReactions(wrap, m) {
   body.tabIndex = 0;
   const row = el('div', { class: 'rx-row' });
   wrap.append(row);
+  let acts = null;
+  if (wrap.classList.contains('assistant')) {
+    acts = el('div', { class: 'acts-row', role: 'group', 'aria-label': 'Reply actions' });
+    const mk = (k, label, svg, fn) => { const b = el('button', { type: 'button', 'data-a': k, 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(b); } }); b.innerHTML = svg; return b; };
+    acts.append(
+      mk('copy', 'Copy', '<svg viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.2"/><path d="M15.5 8.5V6.7A2.2 2.2 0 0 0 13.3 4.5H6.7A2.2 2.2 0 0 0 4.5 6.7v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8"/></svg>', () => { navigator.clipboard?.writeText(m.content || '').then(() => toast('Copied'), () => toast('Could not copy')); }),
+      mk('up', 'Good', RX.up[1], () => set('up')),
+      mk('down', 'Bad', RX.down[1], () => set('down')));
+    if (!wrap.nextElementSibling) acts.append(mk('retry', 'Try again', '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9"/></svg>', () => retryReply(m)));
+    acts.querySelectorAll('[data-a=up],[data-a=down]').forEach(b => b.setAttribute('aria-pressed', String(m.react === b.dataset.a)));
+    wrap.insertBefore(acts, row);
+  }
   let bar = null, badge = null;
   const drawBadge = pop => {
     badge?.remove(); badge = null;
@@ -2298,6 +2357,7 @@ function attachReactions(wrap, m) {
     if (m.id && syncOn()) syncPatch(chOf(m), m.id, { react: m.react || null });
     drawBadge(true);
     bar?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === m.react)));
+    acts?.querySelectorAll('[data-a=up],[data-a=down]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === m.react)));
     document.dispatchEvent(new CustomEvent('monas:react', { detail: { message: m, react: m.react || null } }));
   };
   const open = () => {
@@ -3984,7 +4044,7 @@ $('#copy').addEventListener('click', () => { navigator.clipboard?.writeText($('#
   window.swipeHint = () => {
     if (!narrow.matches || !matchMedia('(pointer: coarse)').matches || store.get(HINT, '')) return;
     store.set(HINT, '1');
-    setTimeout(() => toast('Swipe from the left edge for channels. Swipe sideways to change screens.', 5200), 1200);
+    setTimeout(() => toast('Swipe from the left edge for chats, Tasks and Computers.', 5200), 1200);
   };
 })();
 
