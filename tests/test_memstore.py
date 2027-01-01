@@ -7,7 +7,7 @@ import stat
 import threading
 import time
 import json as _sj, pathlib as _sp
-_SEED = _sj.loads((_sp.Path(__file__).parent.parent / "monas" / "seed_memory.json").read_text())
+_SEED = _sj.loads((_sp.Path(__file__).parent / "fake_seed.json").read_text())
 SEED_N = len(_SEED)
 SEED_PINNED = sum(1 for _x in _SEED if _x.get("pinned"))
 
@@ -303,7 +303,7 @@ def test_seed_loads_once_never_again_and_reimport_dedups(tmp_path):
 
 
 def test_every_seed_fact_passes_the_stores_own_guards():
-    rows = json.load(open(os.path.join(os.path.dirname(ms.__file__), "seed_memory.json")))
+    rows = json.load(open(os.path.join(os.path.dirname(__file__), "fake_seed.json")))
     assert len(rows) == SEED_N
     for r in rows:
         ms.clean_text(r["text"]), ms.clean_kind(r["kind"]), ms.clean_topic(r["topic"])

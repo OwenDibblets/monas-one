@@ -2,7 +2,7 @@
 export, chat search + jump, learn from past chats, starter badge. Screenshots go to /tmp/mem_*.png.
 Run start_mem.sh first."""
 import json as _j, pathlib as _p
-SEEDN = len(_j.load(open(str(_p.Path(__file__).resolve().parents[2] / 'monas' / 'seed_memory.json'))))
+SEEDN = len(_j.load(open(str(_p.Path(__file__).resolve().parents[1] / 'fake_seed.json'))))
 import json, os, time
 from playwright.sync_api import sync_playwright
 

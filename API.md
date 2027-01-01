@@ -38,7 +38,7 @@ All `/api/memory*` routes need the token (with no token set, only the window on 
 - `GET /api/memory/pending`, `POST /api/memory/pending/{id}/keep|dismiss`. Proposals expire after 14 days. Forget suggestions are only ever proposals.
 - `GET /api/memory/export?format=json|markdown&download=1`, `POST /api/memory/import`.
 - `POST /api/memory/forget-all` `{confirm: "forget everything"}`.
-- `POST /api/memory/seed` re-imports the starter memory (deduplicated, source `seed`). The starter set (`monas/seed_memory.json`) loads once on the first start with an empty store (marker `seed.done`) and never again, even after Forget everything. Test-only env `MONAS_SEED=0` skips it.
+- `POST /api/memory/seed` re-imports the starter memory (deduplicated, source `seed`). The starter set (`monas/seed_memory.json`, shipped empty) loads once on the first start with an empty store (marker `seed.done`) and never again, even after Forget everything. Test-only env `MONAS_SEED=0` skips it.
 - Past chats: `GET /api/chat/search?q=&channel=&limit=` returns `{message_id, channel, role, ts, snippet, score}` (normal `/api` auth). `GET /api/memory/mine` status; `POST /api/memory/mine` `{channels?, since?}` starts "Learn from past chats" (local model only, resumable, pauses while a reply streams, at most 200 facts per run); `POST /api/memory/mine/cancel`.
 - Live updates: SSE `event: memory` `{what: facts|pending|settings|mine, n}`; never carries text.
 

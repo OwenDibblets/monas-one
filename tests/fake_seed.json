@@ -1,0 +1,62 @@
+[
+ {
+  "text": "Is vegetarian",
+  "kind": "preference",
+  "topic": "food",
+  "pinned": true
+ },
+ {
+  "text": "Prefers window seats on flights",
+  "kind": "preference",
+  "topic": "travel",
+  "pinned": false
+ },
+ {
+  "text": "Is learning to play the cello",
+  "kind": "fact",
+  "topic": "music",
+  "pinned": false
+ },
+ {
+  "text": "Owns two cats",
+  "kind": "fact",
+  "topic": "pets",
+  "pinned": false
+ },
+ {
+  "text": "Lives in Denver",
+  "kind": "fact",
+  "topic": "identity",
+  "pinned": true
+ },
+ {
+  "text": "Is training for a marathon",
+  "kind": "project",
+  "topic": "fitness",
+  "pinned": false
+ },
+ {
+  "text": "Likes jazz concerts",
+  "kind": "preference",
+  "topic": "music",
+  "pinned": false
+ },
+ {
+  "text": "Works at Acme Labs",
+  "kind": "fact",
+  "topic": "work",
+  "pinned": true
+ },
+ {
+  "text": "Is building a birdhouse out of cedar",
+  "kind": "project",
+  "topic": "workshop",
+  "pinned": false
+ },
+ {
+  "text": "Prefers metric units",
+  "kind": "preference",
+  "topic": "tools",
+  "pinned": false
+ }
+]

@@ -3,7 +3,7 @@ import json
 import logging
 import time
 import json as _sj, pathlib as _sp
-_SEED = _sj.loads((_sp.Path(__file__).parent.parent / "monas" / "seed_memory.json").read_text())
+_SEED = _sj.loads((_sp.Path(__file__).parent / "fake_seed.json").read_text())
 SEED_N = len(_SEED)
 SEED_PINNED = sum(1 for _x in _SEED if _x.get("pinned"))
 
