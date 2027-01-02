@@ -18,7 +18,8 @@ STATUSES = ("proposed", "approved", "running", "ready", "done", "declined", "dis
 PROPOSAL_STATES = ("proposed", "approved", "declined", "dismissed")   # nothing has run yet in any of these
 MAX_PROMPT = 8000
 MAX_PROPOSALS_PER_REPLY = 3
-_PROPOSAL_BLOCK = re.compile(r"(?:^|\n)```task[ \t]*\n(.*?)\n```", re.S)
+# The usual fenced block, or the whole thing on one line (small models sometimes do that).
+_PROPOSAL_BLOCK = re.compile(r"(?:^|\n)```task(?:[ \t]*\n(.*?)\n```|[ \t]+([^\n]+?)[ \t]*```)", re.S)
 
 
 class TaskError(Exception):
@@ -40,7 +41,7 @@ def parse_proposals(text: str) -> list:
     A reply can only ever propose: whatever the block says, the task starts out as `proposed`."""
     out = []
     for m in _PROPOSAL_BLOCK.finditer(text or ""):
-        body = m.group(1).strip()
+        body = (m.group(1) or m.group(2) or "").strip()
         if body and body not in out:
             out.append(body[:MAX_PROMPT])
         if len(out) >= MAX_PROPOSALS_PER_REPLY:
@@ -54,7 +55,7 @@ def _title(prompt: str) -> str:
 
 
 def _summary(text: str) -> str:
-    line = " ".join((text or "").split())
+    line = " ".join(_PROPOSAL_BLOCK.sub(" ", text or "").split())     # the task blocks are not prose
     return line if len(line) <= 140 else line[:137].rstrip() + "..."
 
 
@@ -80,7 +81,7 @@ class TaskStore:
         write_private(self.path, json.dumps(self.tasks, indent=1, ensure_ascii=False))
 
     def create(self, prompt: str, channel: str | None = None, model: str | None = None, local_only: bool = False,
-               propose: bool = False, source: str | None = None) -> dict:
+               propose: bool = False, source: str | None = None, agent: bool = False) -> dict:
         """A task you typed starts running. A proposed one (from an agent or a model's reply) only waits for you."""
         prompt = (prompt or "").strip()
         if not prompt:
@@ -92,6 +93,8 @@ class TaskStore:
                 "created": now, "updated": now, "channel": channel or None, "model": model or None,
                 "local_only": bool(local_only), "summary": "", "error": None,
                 "messages": [{"role": "user", "content": prompt, "ts": now}]}
+        if agent:
+            task["agent"], task["activity"] = True, []
         if propose:
             task["source"] = (source or "agent")[:60]
         self.tasks.append(task)
@@ -148,6 +151,16 @@ class TaskStore:
             msg["device"] = device
         t["messages"].append(msg)
         t["updated"] = msg["ts"]
+        self._save()
+        self._changed()
+
+    def note(self, task_id: str, line: str) -> None:
+        """One step of an agent's work, shown while it runs."""
+        t = self.get(task_id)
+        if t is None:
+            return
+        t["activity"] = (t.get("activity") or [])[-39:] + [line]
+        t["updated"] = time.time()
         self._save()
         self._changed()
 

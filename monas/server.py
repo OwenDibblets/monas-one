@@ -35,6 +35,8 @@ from . import extract as mx
 from . import ctxwin
 from . import eta as etamod
 from . import webtools
+from . import agent
+from . import autopick
 from . import membackup
 from . import memstore
 from . import recall as rc
@@ -46,6 +48,8 @@ from .hub import (HubConfig, NoRoute, Router, _UNSET, bearer, flag_true, host_al
                   machine_host_names, needs_auth, sees_images, split_channel)
 from .push import PushService, install as install_push
 from .parser import StreamSplitter, parse_reply
+from .projects import ProjectStore
+from .schedules import ScheduleStore
 from .tasks import PROPOSAL_STATES, TaskError, TaskStore, parse_proposals
 from .updater import Updater
 from .upstream import Completion, NoVision, Upstream, drop_old_images, has_images, last_turn_has_images
@@ -216,6 +220,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     router = Router(hub, devices)
     upstreams: dict = {}
     tasks = TaskStore(data_dir / "tasks.json")
+    schedules = ScheduleStore(data_dir / "schedules.json")
+    projects = ProjectStore(data_dir / "projects.json")
     chats = ChatStore(data_dir / "chat")
     pushsvc = PushService(data_dir, chats=chats, logs=logs)      # Web Push (monas/push.py)
     tasks.on_change = lambda: chats._publish(None, chatstore.sse_event("tasks", {"n": time.time()}))   # other devices refetch /api/tasks
@@ -500,6 +506,23 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         keep_memory_local(req, hit, mem_msg)
         return await upstream_for(hit).complete(req), hit
 
+    async def suited_model(prompt: str, agent_task: bool, channel: "str | None") -> "str | None":
+        """A task that names no model goes to the ready model that suits it (see monas/autopick.py)."""
+        if hub.default_model(channel):
+            return None
+        ready = []
+        for d in (await router._snapshot(False)).values():
+            if d.get("state") == "online" and not d.get("cloud"):
+                ready += d["loaded"] if d.get("loaded") is not None else d.get("models") or []
+        favourites = [m for m in (router.favs() or [] if router.favs else []) if m in ready]
+        name = autopick.pick(prompt, favourites or ready, agent=agent_task)    # a single favourite is left to auto
+        if name:
+            try:
+                await router.resolve(name, channel, force_local=True)
+            except NoRoute:
+                return None
+        return name
+
     async def run_completion(messages: list, model: str | None, channel: str | None, force_local: bool) -> dict:
         """One non-streaming completion through the router, used by tasks."""
         _, req = split_channel({"model": model, "messages": messages, "channel": channel}, {}, hub)
@@ -508,7 +531,32 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         req["messages"], _st, _ids, mem_msg, _n = await prepare_memory(req["messages"], hit)
         comp, hit = await complete_with_failover(req, hit, channel, force_local, mem_msg)
         reasoning, content, _calls = _resolve(comp, None)
-        return {"content": content, "reasoning": reasoning, "device": hit["device"]["name"]}
+        return {"content": content, "reasoning": reasoning, "device": hit["device"]["name"], "model": req.get("model")}
+
+    async def run_agent(task_id: str, history: list, model: "str | None", channel: "str | None") -> dict:
+        """The browse-only agent, on your own computers only and without memory (see monas/agent.py)."""
+        used = {"device": ""}
+        if not store.settings.get("web_access") or hub.is_local_only(channel):
+            return {"content": "Web access is off here, so the agent can't browse. Turn it on in your hub's settings.",
+                    "reasoning": "", "device": ""}
+
+        async def ask(messages: list, tools: "list | None") -> tuple:
+            _, req = split_channel({"model": model, "messages": messages, "channel": channel}, {}, hub)
+            hit = await router.resolve(req.get("model"), channel, force_local=True)
+            use_auto(req, hit)
+            req["temperature"], req["chat_template_kwargs"] = 0.2, {"enable_thinking": False}
+            if tools:
+                req["tools"] = tools
+            comp, hit = await complete_with_failover(req, hit, channel, True, None)
+            used["device"], used["model"] = hit["device"]["name"], req.get("model")
+            _reasoning, content, calls = _resolve(comp, tools)
+            return content, calls
+
+        answer, proposals = await agent.run(history, ask, lambda line: tasks.note(task_id, line), web_client,
+                                          store.settings.get("web_search_url") or "")
+        for text in proposals:
+            tasks.create(text, channel, None, True, propose=True, source="browsing agent")
+        return {"content": answer, "reasoning": "", "device": used["device"], "model": used.get("model")}
 
     async def run_task(task_id: str) -> None:
         t = tasks.get(task_id)
@@ -516,8 +564,14 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
             return
         history = [{"role": m["role"], "content": m["content"]} for m in t["messages"]]
         try:
-            out = await run_completion(history, t["model"], t["channel"], t["local_only"])
+            model = t["model"] or await suited_model(history[0]["content"], bool(t.get("agent")), t["channel"])
+            if t.get("agent"):
+                out = await run_agent(task_id, history, model, t["channel"])
+            else:
+                out = await run_completion(history, model, t["channel"], t["local_only"] or bool(model and not t["model"]))
             tasks.add_message(task_id, "assistant", out["content"], out["reasoning"], out["device"])
+            if model and not t["model"]:       # say which one was chosen for you
+                tasks.note(task_id, f"Answered by {out['model']} on {out['device']}")
             tasks.set_status(task_id, "ready", summary=out["content"])
             logs.add("info", f"task {task_id} ready via {out['device']}")
         except NoRoute as exc:
@@ -906,6 +960,36 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         running.add(job)
         job.add_done_callback(running.discard)
     app.state.keep_warm_once = keep_warm_once
+
+    def run_schedule(item: dict) -> dict:
+        """One run of a scheduled task: your own computers only, so nothing is billed while you're away."""
+        t = tasks.create(item["prompt"], None, None, True, agent=item["agent"])
+        schedules.ran(item["id"], t["id"])
+        start_task(t["id"])
+        return t
+
+    def run_due_schedules() -> None:
+        for item in schedules.due():
+            last = tasks.get(item.get("last_task") or "")
+            if last and last["status"] == "running":
+                schedules.ran(item["id"], None)      # the previous one is still going: skip this time
+            else:
+                run_schedule(item)
+
+    async def _schedule_loop():
+        while True:
+            try:
+                run_due_schedules()
+            except Exception as exc:
+                logs.add("error", f"schedules: {exc.__class__.__name__}")
+            await asyncio.sleep(20)
+
+    @app.on_event("startup")
+    async def _schedules_start():
+        job = asyncio.get_running_loop().create_task(_schedule_loop())
+        running.add(job)
+        job.add_done_callback(running.discard)
+    app.state.run_due_schedules = run_due_schedules
     app.state.last_use = last_use
 
     @app.on_event("startup")
@@ -1079,7 +1163,7 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     # ---- tasks ------------------------------------------------------------
     @app.get("/api/tasks")
     async def list_tasks(request: Request):
-        return _json_tagged(request, {"tasks": tasks.listing()})
+        return _json_tagged(request, {"tasks": tasks.listing(), "agent": True})   # this hub can run the browse agent
 
     @app.get("/api/tasks/{task_id}")
     async def get_task(task_id: str):
@@ -1094,7 +1178,8 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
         try:
             t = tasks.create(payload.get("prompt"), payload.get("channel"), payload.get("model"),
                              flag_true(payload.get("local_only")), propose=propose,
-                             source=payload.get("source") if isinstance(payload.get("source"), str) else None)
+                             source=payload.get("source") if isinstance(payload.get("source"), str) else None,
+                             agent=flag_true(payload.get("agent")))
         except ValueError as exc:
             return _err(400, str(exc))
         if not propose:     # a proposal waits: only Approve then Start (both taps of yours) can run it
@@ -1160,6 +1245,66 @@ def create_app(*, data_dir: "Path | None" = None, port: int = 1250, device_trans
     @app.delete("/api/tasks/{task_id}")
     async def delete_task(task_id: str):
         return {"ok": True} if tasks.delete(task_id) else _err(404, "No such task", "not_found")
+
+    # ---- scheduled tasks ------------------------------------------------
+    @app.get("/api/schedules")
+    async def list_schedules():
+        return {"schedules": schedules.items}
+
+    @app.post("/api/schedules")
+    async def add_schedule(payload: dict):
+        try:
+            return schedules.create(payload.get("prompt"), payload.get("time"), payload.get("days"),
+                                    agent=flag_true(payload.get("agent")))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.patch("/api/schedules/{sid}")
+    async def patch_schedule(sid: str, payload: dict):
+        if not isinstance(payload.get("enabled"), bool):
+            return _err(400, "enabled must be true or false")
+        return schedules.set_enabled(sid, payload["enabled"]) or _err(404, "No such schedule", "not_found")
+
+    @app.post("/api/schedules/{sid}/run")
+    async def run_schedule_now(sid: str):
+        item = schedules.get(sid)
+        return run_schedule(item) if item else _err(404, "No such schedule", "not_found")
+
+    @app.delete("/api/schedules/{sid}")
+    async def delete_schedule(sid: str):
+        return {"ok": True} if schedules.delete(sid) else _err(404, "No such schedule", "not_found")
+
+    # ---- projects: chats that share instructions and files --------------
+    @app.get("/api/projects")
+    async def list_projects(request: Request):
+        return _json_tagged(request, {"projects": projects.items})
+
+    @app.post("/api/projects")
+    async def add_project(payload: dict):
+        try:
+            return projects.create(payload.get("name"))
+        except ValueError as exc:
+            return _err(400, str(exc))
+
+    @app.patch("/api/projects/{pid}")
+    async def patch_project(pid: str, payload: dict):
+        try:
+            out = projects.update(pid, payload)
+        except ValueError as exc:
+            return _err(400, str(exc))
+        return out or _err(404, "No such project", "not_found")
+
+    @app.post("/api/projects/{pid}/chats")
+    async def place_chat(pid: str, payload: dict):
+        try:
+            out = projects.place(pid, payload.get("chat"), payload.get("add") is not False)
+        except ValueError as exc:
+            return _err(400, str(exc))
+        return out or _err(404, "No such project", "not_found")
+
+    @app.delete("/api/projects/{pid}")
+    async def delete_project(pid: str):
+        return {"ok": True} if projects.delete(pid) else _err(404, "No such project", "not_found")
 
     # ---- hub: model names, channels, token ------------------------------
     @app.get("/api/hub")

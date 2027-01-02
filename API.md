@@ -58,6 +58,9 @@ Local-only rules and failover apply the same way. A computer that goes offline k
 
 A task is a prompt the hub runs once in the background. It then waits for review.
 
+- A task that names no model goes to the loaded model on your own computers that suits it (code, long work, agent or a quick question), and its activity says which.
+- `GET/POST /api/projects` `{name}`, `PATCH /api/projects/{id}` `{name?, instructions?, files?}`, `POST .../chats` `{chat, add}`, `DELETE`. The app puts a project's instructions and files in front of the model.
+- `GET/POST /api/schedules` `{prompt, time: "HH:MM", days?: [0-6, Monday first], agent?}`, `PATCH /api/schedules/{id}` `{enabled}`, `POST .../run`, `DELETE`. Each due run is an ordinary task on your own computers, by the hub's clock.
 - `GET /api/tasks`, `GET /api/tasks/{id}`
 - `POST /api/tasks` `{prompt, channel?, model?, local_only?}`
 - `POST /api/tasks/{id}/reply` `{content}` (re-runs the thread; 409 while running)
